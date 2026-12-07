@@ -3,6 +3,9 @@
   "name": "switchboard",
   "main": "src/index.js",
   "compatibility_date": "2025-01-01",
+  "vars": {
+    "APP_RETURN_TO_ALLOWLIST": "https://fleet.lfkdsk.org/chat/switchboard/callback"
+  },
 
   // Frontend (xterm.js page) is served as static assets. The platform serves a
   // matching file (e.g. "/" -> index.html) before invoking the Worker, so the

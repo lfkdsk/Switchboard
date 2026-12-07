@@ -37,6 +37,9 @@ const pty = require("node-pty");
 const fixPtyPerms = require("./scripts/fix-pty-perms");
 const activity = require("./activity");
 const peer = require("./peer");
+const { handleFs } = require("./lib/fs-api");
+const { execDeadline } = require("./lib/exec-deadline");
+let activeFsRequests = 0;
 const { JobStore } = require("./lib/job-store");
 const {
   SessionLogStore, recordingEnabled, sessionLogListResponse, sessionLogReadResponse, validId,
@@ -1546,11 +1549,13 @@ const activeUploads = new Map(); // id -> { stream, finalPath }
 let jobStore = null;
 let sessionLog = null;
 const PROTOCOL_FEATURES = [
+  "fs-v1", "exec-timeout-v1",
   "cp-sha256-v1", "exec-options-v1", "jobs-v1", "history-v1", "session-replay-v1", "pty-holder-v1",
   ACCOUNT_SESSIONS_FEATURE,
 ];
 
 const FINAL_REQUEST_MESSAGES = new Set([
+  "fs-result",
   "capabilities", "dl-end", "dl-error", "ul-done", "ul-error", "exec-exit", "exec-job",
   "job-list", "job-chunk", "job-status", "job-error", "sess-list", "sess-chunk", "sess-error",
 ]);
@@ -1776,6 +1781,7 @@ function handleBrowserControl(principal, msg) {
   if (!rememberPrincipalAccessExpiry(principal)) return;
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
   const initialRequest = new Set([
+    "fs",
     "capabilities", "exec", "dl-open", "job-list", "job-read", "job-get",
     "sess-list", "sess-read", "ul-open",
   ]);
@@ -1825,6 +1831,17 @@ function handleBrowserControl(principal, msg) {
     case "ping":
       sendCtl({ type: "pong", t: msg.t }, scopedSessions() ? clientRoute(principal) : null);
       break;
+    case "fs": {
+      if (!PEER || activeFsRequests >= 8) {
+        sendRequestCtl({ type: "fs-result", id: msg.id, result: { error: !PEER ? "peer_denied" : "node_busy" } }, principal);
+        break;
+      }
+      activeFsRequests++;
+      void handleFs(msg.operation, msg.args).then(result => {
+        sendRequestCtl({ type: "fs-result", id: msg.id, result }, principal);
+      }).finally(() => { activeFsRequests--; });
+      break;
+    }
     case "exec": startExec(msg, principal); break;
     case "exec-stdin": execStdin(msg.id, msg.data); break;
     case "exec-stdin-end": execStdinEnd(msg.id, msg.sha256); break;
@@ -2243,6 +2260,8 @@ function startExec(msg, principal = null) {
     return execFail(id, e.message, principal);
   }
   activeExecs.set(id, { child, detached, upload, principal });
+  let timedOut = false;
+  execDeadline(child, msg.timeout, () => { timedOut = true; });
   log(`[exec ${id.slice(0, 8)}] ${cmd}`);
   if (detached) sendRequestCtl({ type: "exec-job", id, job: id }, principal);
   else if (upload) sendRequestCtl({ type: "exec-ready", id }, principal);
@@ -2336,7 +2355,7 @@ function startExec(msg, principal = null) {
     } else if (!running.abandoned) {
       sendRequestCtl({
         type: "exec-exit", id, code: code == null ? null : code,
-        signal: signal || null, error, sha256,
+        signal: signal || null, error, sha256, timed_out: timedOut,
       }, principal);
     }
     log(`[exec ${id.slice(0, 8)}] exited (${signal || code})`);

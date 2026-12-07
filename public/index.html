@@ -191,6 +191,8 @@
         <button id="refreshBtn">Refresh</button>
       </div>
       <div id="machineList"></div>
+      <h2>Authorized applications</h2><div id="appList"></div>
+      <h2>Recent application operations</h2><pre id="appAudit" style="white-space:pre-wrap"></pre>
       <div class="dash-onboard">
         <div class="card">
           <h1 style="font-size:15px">Add a machine</h1>
@@ -270,6 +272,7 @@
     $("brand").onclick = () => { if (session) goDashboard(); else showView("landing"); };
     $("githubBtn").onclick = () => { location.href = "/auth/login"; };
     $("signOutBtn").onclick = async () => { await api("/auth/logout", { method: "POST" }); session = null; cleanUrl(); showView("landing"); };
+    $("refreshBtn").addEventListener("click", () => void renderApps());
     $("refreshBtn").onclick = () => renderDashboard();
     $("redeemShareBtn").onclick = redeemShareCode;
     $("shareCodeInput").addEventListener("keydown", (event) => { if (event.key === "Enter") redeemShareCode(); });
@@ -292,6 +295,7 @@
         const r = await api("/auth/session", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ github_token: ghToken }) });
         if (!r.ok) { showView("landing"); $("landingErr").textContent = "Sign-in failed."; return; }
         session = await r.json();
+        if (state.startsWith("app:")) { location.href = "/app-login?state=" + encodeURIComponent(state.slice(4)); return; }
         if (state.startsWith("cli:")) return completeCli(state.slice(4));
         return goDashboard();
       }
@@ -329,8 +333,27 @@
     // ---- dashboard ---------------------------------------------------------
     function goDashboard() {
       cleanUrl(); // drop ?machine=/?token= when returning to the machines list
-      showView("dashboard"); renderDashboard();
+      showView("dashboard"); renderDashboard(); void renderApps();
       if (!dashTimer) dashTimer = setInterval(() => renderDashboard(true), 3000); // live status/latency
+    }
+    async function renderApps() {
+      try {
+        const [apps, audit] = await Promise.all([api("/api/apps").then(r => r.json()), api("/api/apps/audit").then(r => r.json())]);
+        $("appList").replaceChildren();
+        for (const app of apps.apps || []) {
+          const row = document.createElement("p"), button = document.createElement("button");
+          row.textContent = `${app.app} · ${JSON.parse(app.scopes).join(", ")} · expires ${new Date(app.expires_at).toLocaleString()} `;
+          button.textContent = app.revoked_at ? "Revoked" : "Revoke";
+          button.disabled = !!app.revoked_at;
+          button.onclick = async () => {
+            const response = await api("/api/apps/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: app.id }) });
+            if (!response.ok) { button.textContent = "Retry revoke"; return; }
+            await renderApps();
+          };
+          row.append(button); $("appList").append(row);
+        }
+        $("appAudit").textContent = (audit.operations || []).map(a => `${new Date(a.created_at).toLocaleString()} · ${a.app} · ${a.machine_id || "—"} · ${a.operation} ${a.summary} · ${a.result} (${a.duration_ms}ms)`).join("\n") || "No recent operations";
+      } catch { $("appList").textContent = "Could not load applications"; }
     }
     function fmtAgo(ts) {
       const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));

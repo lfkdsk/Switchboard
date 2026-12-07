@@ -1,0 +1,856 @@
+
+> switchboard@1.0.0 test
+> node --experimental-default-type=module --test tests/*.test.mjs
+
+TAP version 13
+# Subtest: relay stamps its authenticated identity and does not trust browser self-reporting
+ok 1 - relay stamps its authenticated identity and does not trust browser self-reporting
+  ---
+  duration_ms: 1.112001
+  type: 'test'
+  ...
+# Subtest: relay stamps binary input instead of forwarding a browser-selected prefix
+ok 2 - relay stamps binary input instead of forwarding a browser-selected prefix
+  ---
+  duration_ms: 0.305332
+  type: 'test'
+  ...
+# Subtest: daemon JSON routes are stripped and enforced by account, owner, and client
+ok 3 - daemon JSON routes are stripped and enforced by account, owner, and client
+  ---
+  duration_ms: 0.238726
+  type: 'test'
+  ...
+# Subtest: daemon binary routes are stripped before browser delivery
+ok 4 - daemon binary routes are stripped before browser delivery
+  ---
+  duration_ms: 1.086452
+  type: 'test'
+  ...
+# Subtest: an expired socket does not end an account that has another live renewed grant
+ok 5 - an expired socket does not end an account that has another live renewed grant
+  ---
+  duration_ms: 0.220282
+  type: 'test'
+  ...
+# Subtest: unscoped or malformed daemon frames fail closed in account-session mode
+ok 6 - unscoped or malformed daemon frames fail closed in account-session mode
+  ---
+  duration_ms: 0.121676
+  type: 'test'
+  ...
+# (node:131742) ExperimentalWarning: SQLite is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: authorization page, explicit sensitive scopes, one-time exchange and hashed client-only credential
+ok 7 - authorization page, explicit sensitive scopes, one-time exchange and hashed client-only credential
+  ---
+  duration_ms: 45.35252
+  type: 'test'
+  ...
+# Subtest: reject redirect abuse, expired state, denied grant, scope/node tampering, origin and CSRF
+ok 8 - reject redirect abuse, expired state, denied grant, scope/node tampering, origin and CSRF
+  ---
+  duration_ms: 14.027608
+  type: 'test'
+  ...
+# Subtest: token scope, machine allowlist, expiry, immediate revoke, and durable audit
+ok 9 - token scope, machine allowlist, expiry, immediate revoke, and durable audit
+  ---
+  duration_ms: 9.36754
+  type: 'test'
+  ...
+# Subtest: shared machine grants are rechecked on each call, client token cannot manage applications
+ok 10 - shared machine grants are rechecked on each call, client token cannot manage applications
+  ---
+  duration_ms: 9.289116
+  type: 'test'
+  ...
+# Subtest: HTTP API traverses a real Worker, D1 and Circuit to the native filesystem handler
+ok 11 - HTTP API traverses a real Worker, D1 and Circuit to the native filesystem handler
+  ---
+  duration_ms: 854.972168
+  type: 'test'
+  ...
+# Subtest: bare command and daemon flags are inert, nonzero, and point to up
+ok 12 - bare command and daemon flags are inert, nonzero, and point to up
+  ---
+  duration_ms: 164.172015
+  type: 'test'
+  ...
+# Subtest: help and version remain successful without a subcommand
+ok 13 - help and version remain successful without a subcommand
+  ---
+  duration_ms: 118.868018
+  type: 'test'
+  ...
+# Subtest: an inherited INVOCATION_ID alone is not a supervised launch
+ok 14 - an inherited INVOCATION_ID alone is not a supervised launch
+  ---
+  duration_ms: 39.481528
+  type: 'test'
+  ...
+# Subtest: an inherited App status path from another parent is not a supervised launch
+ok 15 - an inherited App status path from another parent is not a supervised launch
+  ---
+  duration_ms: 40.898209
+  type: 'test'
+  ...
+# Subtest: old App launches with a pre-created status file still enter the up path
+ok 16 - old App launches with a pre-created status file still enter the up path
+  ---
+  duration_ms: 88.588295
+  type: 'test'
+  ...
+# Subtest: old fd-3 status supervisors still enter the up path
+ok 17 - old fd-3 status supervisors still enter the up path
+  ---
+  duration_ms: 43.615339
+  type: 'test'
+  ...
+# Subtest: an old systemd unit is recognized only when JOURNAL_STREAM is this process output
+ok 18 - an old systemd unit is recognized only when JOURNAL_STREAM is this process output
+  ---
+  duration_ms: 44.876084
+  type: 'test'
+  ...
+# Subtest: explicit up refuses an existing daemon until --force is supplied
+ok 19 - explicit up refuses an existing daemon until --force is supplied
+  ---
+  duration_ms: 88.229271
+  type: 'test'
+  ...
+# Subtest: new systemd units invoke the explicit up command
+ok 20 - new systemd units invoke the explicit up command
+  ---
+  duration_ms: 49.550539
+  type: 'test'
+  ...
+# Subtest: native supervisors and npm start invoke up explicitly
+ok 21 - native supervisors and npm start invoke up explicitly
+  ---
+  duration_ms: 0.433962
+  type: 'test'
+  ...
+# Subtest: daemon child environments do not inherit supervisor identity
+ok 22 - daemon child environments do not inherit supervisor identity
+  ---
+  duration_ms: 0.161739
+  type: 'test'
+  ...
+# Subtest: SYSTEMD_EXEC_PID identifies only the directly executed unit process
+ok 23 - SYSTEMD_EXEC_PID identifies only the directly executed unit process
+  ---
+  duration_ms: 0.248668
+  type: 'test'
+  ...
+# Subtest: daemon accepts only the principal in the relay envelope
+ok 24 - daemon accepts only the principal in the relay envelope
+  ---
+  duration_ms: 0.925859
+  type: 'test'
+  ...
+# Subtest: daemon decodes stamped binary input with the authenticated principal
+ok 25 - daemon decodes stamped binary input with the authenticated principal
+  ---
+  duration_ms: 0.547659
+  type: 'test'
+  ...
+# Subtest: only a finite relay-stamped grant deadline expires browser authority
+ok 26 - only a finite relay-stamped grant deadline expires browser authority
+  ---
+  duration_ms: 0.126236
+  type: 'test'
+  ...
+# Subtest: concurrent grant sockets retain the widest still-authenticated deadline
+ok 27 - concurrent grant sockets retain the widest still-authenticated deadline
+  ---
+  duration_ms: 0.196793
+  type: 'test'
+  ...
+# Subtest: daemon reconnect snapshot kills missed revocations and refreshes recovered deadlines
+ok 28 - daemon reconnect snapshot kills missed revocations and refreshes recovered deadlines
+  ---
+  duration_ms: 0.317242
+  type: 'test'
+  ...
+# Subtest: daemon rejects malformed or incomplete active-grant snapshots
+ok 29 - daemon rejects malformed or incomplete active-grant snapshots
+  ---
+  duration_ms: 1.856197
+  type: 'test'
+  ...
+# Subtest: owner supervises every session while grants see only their own
+ok 30 - owner supervises every session while grants see only their own
+  ---
+  duration_ms: 0.325877
+  type: 'test'
+  ...
+# Subtest: detached jobs are same-account resources with an owner supervisor
+ok 31 - detached jobs are same-account resources with an owner supervisor
+  ---
+  duration_ms: 0.248292
+  type: 'test'
+  ...
+# Subtest: the same browser sid is namespaced by account and has a distinct owner-supervisor id
+ok 32 - the same browser sid is namespaced by account and has a distinct owner-supervisor id
+  ---
+  duration_ms: 1.026223
+  type: 'test'
+  ...
+# Subtest: input resolves only an accessible wire session even when the visitor guesses the owner sid
+ok 33 - input resolves only an accessible wire session even when the visitor guesses the owner sid
+  ---
+  duration_ms: 0.633482
+  type: 'test'
+  ...
+# Subtest: session-bearing message classes all use the same ownership guard
+ok 34 - session-bearing message classes all use the same ownership guard
+  ---
+  duration_ms: 0.362223
+  type: 'test'
+  ...
+# Subtest: revoke cleanup selects every opening/live session owned by that account only
+ok 35 - revoke cleanup selects every opening/live session owned by that account only
+  ---
+  duration_ms: 0.177537
+  type: 'test'
+  ...
+# Subtest: adjacent request streams are bound to the initiating relay client
+ok 36 - adjacent request streams are bound to the initiating relay client
+  ---
+  duration_ms: 0.249502
+  type: 'test'
+  ...
+# Subtest: native filesystem list/stat/read segments/write UTF-8 and base64 without shell interpretation
+ok 37 - native filesystem list/stat/read segments/write UTF-8 and base64 without shell interpretation
+  ---
+  duration_ms: 215.074019
+  type: 'test'
+  ...
+# Subtest: path traversal, root escape, symlink escape, and invalid ranges fail closed
+ok 38 - path traversal, root escape, symlink escape, and invalid ranges fail closed
+  ---
+  duration_ms: 290.135167
+  type: 'test'
+  ...
+# Subtest: read defaults to 1MiB; write accepts 5MiB and rejects larger byte counts
+ok 39 - read defaults to 1MiB; write accepts 5MiB and rejects larger byte counts
+  ---
+  duration_ms: 177.743698
+  type: 'test'
+  ...
+# Subtest: bounded filename glob plus substring/regex search, list limits and regex timeout
+ok 40 - bounded filename glob plus substring/regex search, list limits and regex timeout
+  ---
+  duration_ms: 320.93304
+  type: 'test'
+  ...
+# Subtest: exec deadline kills the whole process group, including a SIGTERM-ignoring descendant
+ok 41 - exec deadline kills the whole process group, including a SIGTERM-ignoring descendant
+  ---
+  duration_ms: 107.537468
+  type: 'test'
+  ...
+# Subtest: a one-time code binds access to the signed-in recipient
+ok 42 - a one-time code binds access to the signed-in recipient
+  ---
+  duration_ms: 8.916623
+  type: 'test'
+  ...
+# Subtest: an owner cannot redeem their own code or create one for another owner's machine
+ok 43 - an owner cannot redeem their own code or create one for another owner's machine
+  ---
+  duration_ms: 1.182931
+  type: 'test'
+  ...
+# Subtest: expired grants fail closed and revocation is owner-or-self only
+ok 44 - expired grants fail closed and revocation is owner-or-self only
+  ---
+  duration_ms: 0.307057
+  type: 'test'
+  ...
+# Subtest: daemon reconnect snapshot is complete, bounded, and excludes ended grants
+ok 45 - daemon reconnect snapshot is complete, bounded, and excludes ended grants
+  ---
+  duration_ms: 11.557992
+  type: 'test'
+  ...
+# Subtest: shared machine rows never expose the owner's persisted supervisory activity
+ok 46 - shared machine rows never expose the owner's persisted supervisory activity
+  ---
+  duration_ms: 0.398805
+  type: 'test'
+  ...
+# Subtest: deleting an offline machine also deletes every grant
+ok 47 - deleting an offline machine also deletes every grant
+  ---
+  duration_ms: 0.270079
+  type: 'test'
+  ...
+# Subtest: job output is capped and ends with an explicit truncation marker
+ok 48 - job output is capped and ends with an explicit truncation marker
+  ---
+  duration_ms: 8.547753
+  type: 'test'
+  ...
+# Subtest: job cleanup removes expired records and then enforces the record cap
+ok 49 - job cleanup removes expired records and then enforces the record cap
+  ---
+  duration_ms: 5.223793
+  type: 'test'
+  ...
+# Subtest: a running record becomes unknown after daemon restart
+ok 50 - a running record becomes unknown after daemon restart
+  ---
+  duration_ms: 1.496546
+  type: 'test'
+  ...
+# Subtest: completed records and output survive a daemon restart
+ok 51 - completed records and output survive a daemon restart
+  ---
+  duration_ms: 2.674092
+  type: 'test'
+  ...
+# Subtest: trusted job ownership survives completion and daemon restart
+ok 52 - trusted job ownership survives completion and daemon restart
+  ---
+  duration_ms: 1.961501
+  type: 'test'
+  ...
+# Subtest: legacy unowned records migrate once to the trusted machine owner
+ok 53 - legacy unowned records migrate once to the trusted machine owner
+  ---
+  duration_ms: 1.886539
+  type: 'test'
+  ...
+# Subtest: capability gating returns node_outdated before sending any filesystem operation
+ok 54 - capability gating returns node_outdated before sending any filesystem operation
+  ---
+  duration_ms: 26.551612
+  type: 'test'
+  ...
+# Subtest: scoped bridge stamps identity, forwards native fs result, and cannot smuggle a wire exec
+ok 55 - scoped bridge stamps identity, forwards native fs result, and cannot smuggle a wire exec
+  ---
+  duration_ms: 0.601004
+  type: 'test'
+  ...
+# Subtest: exec bridge decodes output, caps aggregate bytes, returns timeout/exit status and ignores injected options
+ok 56 - exec bridge decodes output, caps aggregate bytes, returns timeout/exit status and ignores injected options
+  ---
+  duration_ms: 79.26521
+  type: 'test'
+  ...
+# Subtest: a 5xx handshake is retried and the caller's handlers survive the retry
+ok 57 - a 5xx handshake is retried and the caller's handlers survive the retry
+  ---
+  duration_ms: 8.286658
+  type: 'test'
+  ...
+# Subtest: retries stop after the configured attempts and report how many were made
+ok 58 - retries stop after the configured attempts and report how many were made
+  ---
+  duration_ms: 4.660866
+  type: 'test'
+  ...
+# Subtest: a 4xx handshake fails immediately without retrying
+ok 59 - a 4xx handshake fails immediately without retrying
+  ---
+  duration_ms: 0.406715
+  type: 'test'
+  ...
+# Subtest: close during retry backoff prevents redial and suppresses teardown events
+ok 60 - close during retry backoff prevents redial and suppresses teardown events
+  ---
+  duration_ms: 50.515665
+  type: 'test'
+  ...
+# Subtest: terminate during retry backoff prevents redial and suppresses teardown events
+ok 61 - terminate during retry backoff prevents redial and suppresses teardown events
+  ---
+  duration_ms: 50.0206
+  type: 'test'
+  ...
+# Subtest: close during retry backoff lets the calling process exit naturally
+ok 62 - close during retry backoff lets the calling process exit naturally
+  ---
+  duration_ms: 33.022898
+  type: 'test'
+  ...
+# Subtest: terminate during retry backoff lets the calling process exit naturally
+ok 63 - terminate during retry backoff lets the calling process exit naturally
+  ---
+  duration_ms: 27.560247
+  type: 'test'
+  ...
+# Subtest: exec during retry backoff lets the calling process exit naturally
+ok 64 - exec during retry backoff lets the calling process exit naturally
+  ---
+  duration_ms: 83.552273
+  type: 'test'
+  ...
+# Subtest: cp operands distinguish node paths from local Windows and POSIX paths
+ok 65 - cp operands distinguish node paths from local Windows and POSIX paths
+  ---
+  duration_ms: 2.127209
+  type: 'test'
+  ...
+# Subtest: POSIX shell quoting preserves spaces, quotes, dollars, and newlines
+ok 66 - POSIX shell quoting preserves spaces, quotes, dollars, and newlines
+  ---
+  duration_ms: 10.567808
+  type: 'test'
+  ...
+# Subtest: exec selects login shell arguments only when requested
+ok 67 - exec selects login shell arguments only when requested
+  ---
+  duration_ms: 0.342244
+  type: 'test'
+  ...
+# Subtest: a failed download checksum removes the temporary file and preserves destination
+ok 68 - a failed download checksum removes the temporary file and preserves destination
+  ---
+  duration_ms: 6.84366
+  type: 'test'
+  ...
+# Subtest: a failed upload checksum removes the target-side staged file
+ok 69 - a failed upload checksum removes the target-side staged file
+  ---
+  duration_ms: 2.415071
+  type: 'test'
+  ...
+# Subtest: cp download uses the existing dl protocol through a fake transport
+ok 70 - cp download uses the existing dl protocol through a fake transport
+  ---
+  duration_ms: 4.109925
+  type: 'test'
+  ...
+# Subtest: cp download cleans its staged file when the fake target reports a bad checksum
+ok 71 - cp download cleans its staged file when the fake target reports a bad checksum
+  ---
+  duration_ms: 2.386244
+  type: 'test'
+  ...
+# Subtest: cp upload streams stdin over a fake transport and keeps the path out of the shell command
+ok 72 - cp upload streams stdin over a fake transport and keeps the path out of the shell command
+  ---
+  duration_ms: 4.885055
+  type: 'test'
+  ...
+# Subtest: new cp client reports an old target clearly before starting a transfer
+ok 73 - new cp client reports an old target clearly before starting a transfer
+  ---
+  duration_ms: 1.867944
+  type: 'test'
+  ...
+# Subtest: an old target that ignores capability messages fails after the short compatibility timeout
+ok 74 - an old target that ignores capability messages fails after the short compatibility timeout
+  ---
+  duration_ms: 2002.979566
+  type: 'test'
+  ...
+# Subtest: cp reports a remote directory explicitly
+ok 75 - cp reports a remote directory explicitly
+  ---
+  duration_ms: 1.040023
+  type: 'test'
+  ...
+# Subtest: jobs queries use a fake transport and return target-side records
+ok 76 - jobs queries use a fake transport and return target-side records
+  ---
+  duration_ms: 0.671829
+  type: 'test'
+  ...
+# Subtest: history reads a line tail and strips terminal escape sequences
+ok 77 - history reads a line tail and strips terminal escape sequences
+  ---
+  duration_ms: 2.082707
+  type: 'test'
+  ...
+# Subtest: history reports a target without history-v1 before requesting sessions
+ok 78 - history reports a target without history-v1 before requesting sessions
+  ---
+  duration_ms: 0.442924
+  type: 'test'
+  ...
+# Subtest: history text mode strips an ANSI sequence split across protocol chunks
+ok 79 - history text mode strips an ANSI sequence split across protocol chunks
+  ---
+  duration_ms: 1.232447
+  type: 'test'
+  ...
+# Subtest: history text mode streams a long OSC sequence without leaking its payload
+ok 80 - history text mode streams a long OSC sequence without leaking its payload
+  ---
+  duration_ms: 2.690218
+  type: 'test'
+  ...
+# Subtest: history grep skips alternate-screen contents by default
+ok 81 - history grep skips alternate-screen contents by default
+  ---
+  duration_ms: 0.671304
+  type: 'test'
+  ...
+# Subtest: history grep includes alternate-screen contents with include-alt
+ok 82 - history grep includes alternate-screen contents with include-alt
+  ---
+  duration_ms: 0.479947
+  type: 'test'
+  ...
+# Subtest: history line tails use indexed alternate-screen intervals when the enter sequence was trimmed
+ok 83 - history line tails use indexed alternate-screen intervals when the enter sequence was trimmed
+  ---
+  duration_ms: 0.442021
+  type: 'test'
+  ...
+# Subtest: history CLI forwards grep and alternate-screen flags to the peer client
+ok 84 - history CLI forwards grep and alternate-screen flags to the peer client
+  ---
+  duration_ms: 62.899149
+  type: 'test'
+  ...
+# Subtest: history helpers parse byte and line tails without a dependency
+ok 85 - history helpers parse byte and line tails without a dependency
+  ---
+  duration_ms: 0.484895
+  type: 'test'
+  ...
+# Subtest: machine registration and heartbeats persist platform and architecture
+ok 86 - machine registration and heartbeats persist platform and architecture
+  ---
+  duration_ms: 1.303706
+  type: 'test'
+  ...
+# Subtest: holder selection keeps Windows on the in-process PTY path
+ok 87 - holder selection keeps Windows on the in-process PTY path
+  ---
+  duration_ms: 0.580409
+  type: 'test'
+  ...
+# Subtest: completed holder cleanup cannot unlink a replacement holder socket
+ok 88 - completed holder cleanup cannot unlink a replacement holder socket
+  ---
+  duration_ms: 63.104989
+  type: 'test'
+  ...
+# Subtest: a detached PTY holder survives daemon replacement and replays missed output
+ok 89 - a detached PTY holder survives daemon replacement and replays missed output
+  ---
+  duration_ms: 920.561647
+  type: 'test'
+  ...
+# Subtest: holder preserves UTF-8 input split across data packets
+ok 90 - holder preserves UTF-8 input split across data packets
+  ---
+  duration_ms: 116.724958
+  type: 'test'
+  ...
+# Subtest: an orphaned holder expires its lease after the daemon disappears
+ok 91 - an orphaned holder expires its lease after the daemon disappears
+  ---
+  duration_ms: 1237.503464
+  type: 'test'
+  ...
+# Subtest: a connected visitor holder persists and enforces its grant expiry
+ok 92 - a connected visitor holder persists and enforces its grant expiry
+  ---
+  duration_ms: 1885.633856
+  type: 'test'
+  ...
+# Subtest: concurrent launches share one holder and explicit close force-kills a resistant shell
+ok 93 - concurrent launches share one holder and explicit close force-kills a resistant shell
+  ---
+  duration_ms: 1086.683237
+  type: 'test'
+  ...
+# Subtest: only browser open requests carry a relay-only client target
+ok 94 - only browser open requests carry a relay-only client target
+  ---
+  duration_ms: 1.604965
+  type: 'test'
+  ...
+# Subtest: replay metadata and payload target only the requesting browser
+ok 95 - replay metadata and payload target only the requesting browser
+  ---
+  duration_ms: 0.363531
+  type: 'test'
+  ...
+# Subtest: live output for another session does not consume a replay target
+ok 96 - live output for another session does not consume a replay target
+  ---
+  duration_ms: 0.200002
+  type: 'test'
+  ...
+# Subtest: reset is targeted without consuming the following replay payload
+ok 97 - reset is targeted without consuming the following replay payload
+  ---
+  duration_ms: 0.822606
+  type: 'test'
+  ...
+# Subtest: daemon replacement clears an incomplete replay target
+ok 98 - daemon replacement clears an incomplete replay target
+  ---
+  duration_ms: 0.318771
+  type: 'test'
+  ...
+# Subtest: session output rolls segments and reads continuously across their boundaries
+ok 99 - session output rolls segments and reads continuously across their boundaries
+  ---
+  duration_ms: 18.700062
+  type: 'test'
+  ...
+# Subtest: alternate-screen intervals are indexed with offsets, timestamps, and application
+ok 100 - alternate-screen intervals are indexed with offsets, timestamps, and application
+  ---
+  duration_ms: 3.851323
+  type: 'test'
+  ...
+# Subtest: alternate-screen indexing falls back to fullscreen
+ok 101 - alternate-screen indexing falls back to fullscreen
+  ---
+  duration_ms: 2.101918
+  type: 'test'
+  ...
+# Subtest: an active alternate screen is indexed for observers and closed with the session
+ok 102 - an active alternate screen is indexed for observers and closed with the session
+  ---
+  duration_ms: 3.073438
+  type: 'test'
+  ...
+# Subtest: zstd compression is opt-in and requires runtime support
+ok 103 - zstd compression is opt-in and requires runtime support
+  ---
+  duration_ms: 2.138375
+  type: 'test'
+  ...
+# Subtest: sess-read reports unavailable zstd decoding without crashing
+ok 104 - sess-read reports unavailable zstd decoding without crashing
+  ---
+  duration_ms: 0.950706
+  type: 'test'
+  ...
+# Subtest: compressed segments use independently readable blocks
+ok 105 - compressed segments use independently readable blocks
+  ---
+  duration_ms: 2.942096
+  type: 'test'
+  ...
+# Subtest: legacy whole-segment compression is decompressed once for sequential reads
+ok 106 - legacy whole-segment compression is decompressed once for sequential reads
+  ---
+  duration_ms: 2.439691
+  type: 'test'
+  ...
+# Subtest: close flushes a burst of queued writes before the record becomes closed
+ok 107 - close flushes a burst of queued writes before the record becomes closed
+  ---
+  duration_ms: 93.819888
+  type: 'test'
+  ...
+# Subtest: pruning never removes the current or still-flushing segment
+ok 108 - pruning never removes the current or still-flushing segment
+  ---
+  duration_ms: 3.24907
+  type: 'test'
+  ...
+# Subtest: active reads wait at a flushing segment gap instead of skipping bytes
+ok 109 - active reads wait at a flushing segment gap instead of skipping bytes
+  ---
+  duration_ms: 2.025436
+  type: 'test'
+  ...
+# Subtest: initializing another store does not prune a live writer's segment
+ok 110 - initializing another store does not prune a live writer's segment
+  ---
+  duration_ms: 1.715189
+  type: 'test'
+  ...
+# Subtest: a replacement store reloads the previous writer before appending
+ok 111 - a replacement store reloads the previous writer before appending
+  ---
+  duration_ms: 2.723286
+  type: 'test'
+  ...
+# Subtest: reopening after a short failed write preserves the global offset gap
+ok 112 - reopening after a short failed write preserves the global offset gap
+  ---
+  duration_ms: 2.291617
+  type: 'test'
+  ...
+# Subtest: pruning old segments preserves monotonically increasing offsets
+ok 113 - pruning old segments preserves monotonically increasing offsets
+  ---
+  duration_ms: 3.342079
+  type: 'test'
+  ...
+# Subtest: the global cap prunes the oldest segments across scope directories
+ok 114 - the global cap prunes the oldest segments across scope directories
+  ---
+  duration_ms: 3.439509
+  type: 'test'
+  ...
+# Subtest: SWITCHBOARD_RECORD=0 disables recording while recording defaults on
+ok 115 - SWITCHBOARD_RECORD=0 disables recording while recording defaults on
+  ---
+  duration_ms: 0.142549
+  type: 'test'
+  ...
+# Subtest: sess-list and sess-read protocol responses use the persisted store
+ok 116 - sess-list and sess-read protocol responses use the persisted store
+  ---
+  duration_ms: 3.411812
+  type: 'test'
+  ...
+# Subtest: session records persist account ownership and legacy records migrate to the machine owner
+ok 117 - session records persist account ownership and legacy records migrate to the machine owner
+  ---
+  duration_ms: 2.639785
+  type: 'test'
+  ...
+# Subtest: an interrupted segment roll keeps one logical segment and does not double-count bytes
+ok 118 - an interrupted segment roll keeps one logical segment and does not double-count bytes
+  ---
+  duration_ms: 1.124632
+  type: 'test'
+  ...
+# Subtest: a stale compression marker never makes an uncompressed segment unreadable
+ok 119 - a stale compression marker never makes an uncompressed segment unreadable
+  ---
+  duration_ms: 0.595182
+  type: 'test'
+  ...
+# Subtest: one unreadable session record cannot stop the store from loading the rest
+ok 120 - one unreadable session record cannot stop the store from loading the rest
+  ---
+  duration_ms: 1.009775
+  type: 'test'
+  ...
+# Subtest: replay planning chooses an exact delta only for a readable gap up to 1 MiB
+ok 121 - replay planning chooses an exact delta only for a readable gap up to 1 MiB
+  ---
+  duration_ms: 1.064463
+  type: 'test'
+  ...
+# Subtest: incremental replay flushes the session log and preserves UTF-8 bytes
+ok 122 - incremental replay flushes the session log and preserves UTF-8 bytes
+  ---
+  duration_ms: 13.680437
+  type: 'test'
+  ...
+# Subtest: snapshot replay serializes the screen and anchors future output at the raw offset
+ok 123 - snapshot replay serializes the screen and anchors future output at the raw offset
+  ---
+  duration_ms: 2.717906
+  type: 'test'
+  ...
+# Subtest: session grace defaults to 24h, accepts units, and treats zero as forever
+ok 124 - session grace defaults to 24h, accepts units, and treats zero as forever
+  ---
+  duration_ms: 0.355631
+  type: 'test'
+  ...
+# Subtest: daemon session retention requires both replay and PTY holder features
+ok 125 - daemon session retention requires both replay and PTY holder features
+  ---
+  duration_ms: 0.631836
+  type: 'test'
+  ...
+# Subtest: client-gone stays enabled until holder-aware retention is confirmed
+ok 126 - client-gone stays enabled until holder-aware retention is confirmed
+  ---
+  duration_ms: 0.129763
+  type: 'test'
+  ...
+# Subtest: byte offsets accumulate safely
+ok 127 - byte offsets accumulate safely
+  ---
+  duration_ms: 0.113493
+  type: 'test'
+  ...
+# Subtest: the webshell keeps no shell state in browser storage
+ok 128 - the webshell keeps no shell state in browser storage
+  ---
+  duration_ms: 2.307654
+  type: 'test'
+  ...
+# Subtest: history text strips ANSI across chunks
+ok 129 - history text strips ANSI across chunks
+  ---
+  duration_ms: 2.083833
+  type: 'test'
+  ...
+# Subtest: history text strips split terminal control strings without losing later output
+ok 130 - history text strips split terminal control strings without losing later output
+  ---
+  duration_ms: 0.330664
+  type: 'test'
+  ...
+# Subtest: history text folds alternate screens with the application name
+ok 131 - history text folds alternate screens with the application name
+  ---
+  duration_ms: 0.428102
+  type: 'test'
+  ...
+# Subtest: history text uses a generic alternate-screen label when unknown
+ok 132 - history text uses a generic alternate-screen label when unknown
+  ---
+  duration_ms: 0.295612
+  type: 'test'
+  ...
+# Subtest: history text includes alternate-screen content when requested
+ok 133 - history text includes alternate-screen content when requested
+  ---
+  duration_ms: 0.18708
+  type: 'test'
+  ...
+# Subtest: history text supports split alternate-screen controls
+ok 134 - history text supports split alternate-screen controls
+  ---
+  duration_ms: 0.13287
+  type: 'test'
+  ...
+# Subtest: indexed alternate screens use recorded offsets and duration
+ok 135 - indexed alternate screens use recorded offsets and duration
+  ---
+  duration_ms: 0.345212
+  type: 'test'
+  ...
+# Subtest: active indexed alternate screens hide content without emitting a completed label
+ok 136 - active indexed alternate screens hide content without emitting a completed label
+  ---
+  duration_ms: 0.108552
+  type: 'test'
+  ...
+# Subtest: history duration formatting is compact
+ok 137 - history duration formatting is compact
+  ---
+  duration_ms: 0.219106
+  type: 'test'
+  ...
+# Subtest: a successful upgrade passes through untouched
+ok 138 - a successful upgrade passes through untouched
+  ---
+  duration_ms: 19.794365
+  type: 'test'
+  ...
+# Subtest: a throwing upgrade becomes a retryable 503 with the context logged
+ok 139 - a throwing upgrade becomes a retryable 503 with the context logged
+  ---
+  duration_ms: 2.055318
+  type: 'test'
+  ...
+# Subtest: non-Error throws are still logged and converted
+ok 140 - non-Error throws are still logged and converted
+  ---
+  duration_ms: 0.294335
+  type: 'test'
+  ...
+1..140
+# tests 140
+# suites 0
+# pass 140
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 8399.4816

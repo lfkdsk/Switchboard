@@ -14,6 +14,7 @@
  * assets (the frontend in ./public).
  */
 
+import { handleApp } from "./app-api.js";
 import { Circuit } from "./circuit.js";
 import { guardUpgrade } from "./upgrade-guard.js";
 import { handleLogin, handleSession, handleLogout, getSession, json } from "./auth.js";
@@ -32,6 +33,8 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const p = url.pathname;
+
+    if (p === "/app-login" || p.startsWith("/app/") || p.startsWith("/api/v1/") || p === "/api/apps" || p.startsWith("/api/apps/")) return handleApp(request, env);
 
     if (p === "/ws") {
       return guardUpgrade(() => routeWebSocket(request, env, url), {
