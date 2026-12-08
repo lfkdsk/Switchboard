@@ -65,6 +65,14 @@
   .dash-wrap { width: min(720px, 100%); margin: 0 auto; }
   .dash-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 16px; }
   .dash-head h1 { font-size: 18px; margin: 0; }
+  .dash-head h2 { font-size: 16px; margin: 0; }
+  .app-token-panel { margin: 10px 0 18px; padding: 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+  .app-token-panel h3 { margin: 0 0 6px; font-size: 14px; }
+  .app-token-panel fieldset { border: 1px solid var(--border); border-radius: 6px; margin: 12px 0; padding: 10px 12px; }
+  .app-token-panel label { display: block; margin: 6px 0; }
+  .app-token-panel input[type="text"] { width: 100%; }
+  .app-token-result { margin-top: 12px; padding: 12px; border: 1px solid rgba(210,153,34,.5); border-radius: 6px; background: rgba(210,153,34,.08); }
+  .app-token-result code { display: block; margin: 8px 0; padding: 8px; overflow-wrap: anywhere; user-select: all; }
   .machine { display: flex; flex-direction: column; gap: 9px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); margin-bottom: 10px; }
   .machine .m-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
   .machine .m-info { min-width: 0; flex: 1 1 220px; }
@@ -191,7 +199,29 @@
         <button id="refreshBtn">Refresh</button>
       </div>
       <div id="machineList"></div>
-      <h2>Authorized applications</h2><div id="appList"></div>
+      <div class="dash-head" style="margin-top:22px;margin-bottom:8px"><h2>Authorized applications</h2><span class="spacer"></span><button id="createConnectorTokenBtn">Create token for a connector</button></div>
+      <section class="app-token-panel" id="connectorTokenPanel" hidden>
+        <div id="connectorTokenFields">
+          <h3>Create a scoped connector token</h3>
+          <p class="muted">For clients that cannot complete OAuth. The token is shown once; select only the access the connector needs.</p>
+          <label>Connector name <input id="connectorTokenName" type="text" maxlength="100" placeholder="e.g. Doubao Pioneer" autocomplete="off" /></label>
+          <fieldset><legend>Permissions</legend>
+            <label><input type="checkbox" name="connectorScope" value="nodes:read" checked /> nodes:read</label>
+            <label><input type="checkbox" name="connectorScope" value="fs:read" checked /> fs:read</label>
+            <label><input type="checkbox" name="connectorScope" value="fs:write" /> fs:write</label>
+            <label><input type="checkbox" name="connectorScope" value="exec" /> exec</label>
+          </fieldset>
+          <fieldset><legend>Machines</legend><div id="connectorMachineList"></div></fieldset>
+          <div class="err" id="connectorTokenErr"></div>
+          <div class="row"><button class="primary" id="mintConnectorTokenBtn">Create token</button><button id="cancelConnectorTokenBtn">Cancel</button></div>
+        </div>
+        <div class="app-token-result" id="connectorTokenResult" hidden>
+          <strong>Copy this token now.</strong> It will not be shown again.
+          <code id="connectorTokenValue"></code>
+          <div class="row"><button id="copyConnectorTokenBtn">Copy Bearer token</button><button id="closeConnectorTokenBtn">Close</button></div>
+        </div>
+      </section>
+      <div id="appList"></div>
       <h2>Recent application operations</h2><pre id="appAudit" style="white-space:pre-wrap"></pre>
       <div class="dash-onboard">
         <div class="card">
@@ -255,6 +285,7 @@
 
     // ---- view router -------------------------------------------------------
     let session = null, dashTimer = null;
+    let dashboardMachines = [];
     function showView(name) {
       if (name !== "dashboard") closeActionMenus();
       for (const v of document.querySelectorAll(".view")) v.classList.toggle("active", v.id === "view-" + name);
@@ -275,6 +306,14 @@
     $("refreshBtn").addEventListener("click", () => void renderApps());
     $("refreshBtn").onclick = () => renderDashboard();
     $("redeemShareBtn").onclick = redeemShareCode;
+    $("createConnectorTokenBtn").onclick = openConnectorToken;
+    $("cancelConnectorTokenBtn").onclick = closeConnectorToken;
+    $("closeConnectorTokenBtn").onclick = closeConnectorToken;
+    $("mintConnectorTokenBtn").onclick = mintConnectorToken;
+    $("copyConnectorTokenBtn").onclick = async () => {
+      try { await navigator.clipboard.writeText($("connectorTokenValue").textContent); $("copyConnectorTokenBtn").textContent = "Copied"; }
+      catch { $("copyConnectorTokenBtn").textContent = "Select and copy above"; }
+    };
     $("shareCodeInput").addEventListener("keydown", (event) => { if (event.key === "Enter") redeemShareCode(); });
     $("backBtn").onclick = () => { closeTerminal(); goDashboard(); };
     $("tokenBtn").onclick = () => {
@@ -296,6 +335,7 @@
         if (!r.ok) { showView("landing"); $("landingErr").textContent = "Sign-in failed."; return; }
         session = await r.json();
         if (state.startsWith("app:")) { location.href = "/app-login?state=" + encodeURIComponent(state.slice(4)); return; }
+        if (state.startsWith("oauth:")) { location.href = "/oauth/authorize?request_id=" + encodeURIComponent(state.slice(6)); return; }
         if (state.startsWith("cli:")) return completeCli(state.slice(4));
         return goDashboard();
       }
@@ -342,18 +382,61 @@
         $("appList").replaceChildren();
         for (const app of apps.apps || []) {
           const row = document.createElement("p"), button = document.createElement("button");
-          row.textContent = `${app.app} · ${JSON.parse(app.scopes).join(", ")} · expires ${new Date(app.expires_at).toLocaleString()} `;
+          const lifetime = app.kind === "oauth" && app.refresh_expires_at
+            ? `access refreshes until ${new Date(app.refresh_expires_at).toLocaleString()}`
+            : `expires ${new Date(app.expires_at).toLocaleString()}`;
+          row.textContent = `${app.app} · ${JSON.parse(app.scopes).join(", ")} · ${lifetime} `;
           button.textContent = app.revoked_at ? "Revoked" : "Revoke";
           button.disabled = !!app.revoked_at;
           button.onclick = async () => {
-            const response = await api("/api/apps/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: app.id }) });
+            const response = await api("/api/apps/revoke", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: app.id, kind: app.kind }) });
             if (!response.ok) { button.textContent = "Retry revoke"; return; }
             await renderApps();
           };
           row.append(button); $("appList").append(row);
         }
+        if (!(apps.apps || []).length) $("appList").textContent = "No authorized applications";
         $("appAudit").textContent = (audit.operations || []).map(a => `${new Date(a.created_at).toLocaleString()} · ${a.app} · ${a.machine_id || "—"} · ${a.operation} ${a.summary} · ${a.result} (${a.duration_ms}ms)`).join("\n") || "No recent operations";
       } catch { $("appList").textContent = "Could not load applications"; }
+    }
+    function closeConnectorToken() {
+      $("connectorTokenPanel").hidden = true;
+      $("connectorTokenValue").textContent = "";
+      $("connectorTokenResult").hidden = true;
+      $("connectorTokenFields").hidden = false;
+    }
+    function openConnectorToken() {
+      $("connectorTokenPanel").hidden = false;
+      $("connectorTokenFields").hidden = false;
+      $("connectorTokenResult").hidden = true;
+      $("connectorTokenValue").textContent = "";
+      $("connectorTokenErr").textContent = "";
+      $("copyConnectorTokenBtn").textContent = "Copy Bearer token";
+      const list = $("connectorMachineList"); list.replaceChildren();
+      for (const machine of dashboardMachines) {
+        const label = document.createElement("label"), box = document.createElement("input");
+        box.type = "checkbox"; box.name = "connectorMachine"; box.value = machine.machine_id; box.checked = true;
+        label.append(box, ` ${machine.name || machine.machine_id} (${machine.shared ? "shared" : "owned"})`); list.append(label);
+      }
+      if (!dashboardMachines.length) list.textContent = "No reachable machines. You may still create a token with no machine access.";
+      $("connectorTokenName").focus();
+    }
+    async function mintConnectorToken() {
+      const app = $("connectorTokenName").value.trim();
+      const scopes = [...document.querySelectorAll('input[name="connectorScope"]:checked')].map(input => input.value);
+      const nodes = [...document.querySelectorAll('input[name="connectorMachine"]:checked')].map(input => input.value);
+      if (!app) { $("connectorTokenErr").textContent = "Enter a connector name."; return; }
+      if (!scopes.length) { $("connectorTokenErr").textContent = "Select at least one permission."; return; }
+      $("mintConnectorTokenBtn").disabled = true; $("connectorTokenErr").textContent = "";
+      try {
+        const response = await api("/api/apps/manual", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app, scopes, nodes }) });
+        const value = await response.json();
+        if (!response.ok) throw new Error(value.error || "Token creation failed");
+        $("connectorTokenValue").textContent = value.access_token;
+        $("connectorTokenFields").hidden = true; $("connectorTokenResult").hidden = false;
+        await renderApps();
+      } catch (error) { $("connectorTokenErr").textContent = error.message; }
+      finally { $("mintConnectorTokenBtn").disabled = false; }
     }
     function fmtAgo(ts) {
       const s = Math.max(0, Math.floor((Date.now() - ts) / 1000));
@@ -430,9 +513,10 @@
         if (!mineResponse.ok || !sharedResponse.ok) throw new Error("dashboard request failed");
         const [mine, shared] = await Promise.all([mineResponse.json(), sharedResponse.json()]);
         machines = (mine.machines || []).concat(shared.machines || []);
+        dashboardMachines = machines;
       }
-      catch { if (!silent) { list.innerHTML = '<div class="empty">Could not load machines.</div>'; machineEls.clear(); } return; }
-      if (!machines.length) { list.innerHTML = '<div class="empty">No machines yet. Run <code>npx @switch-board/cli login</code> on a host to bind it.</div>'; machineEls.clear(); return; }
+      catch { dashboardMachines = []; if (!silent) { list.innerHTML = '<div class="empty">Could not load machines.</div>'; machineEls.clear(); } return; }
+      if (!machines.length) { dashboardMachines = []; list.innerHTML = '<div class="empty">No machines yet. Run <code>npx @switch-board/cli login</code> on a host to bind it.</div>'; machineEls.clear(); return; }
 
       // Drop the placeholder / error text the first time we have real rows.
       if (!machineEls.size) list.innerHTML = "";

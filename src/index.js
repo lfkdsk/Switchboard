@@ -15,9 +15,11 @@
  */
 
 import { handleApp } from "./app-api.js";
+import { handleMcp } from "./mcp.js";
+import { handleOAuth } from "./oauth.js";
 import { Circuit } from "./circuit.js";
 import { guardUpgrade } from "./upgrade-guard.js";
-import { handleLogin, handleSession, handleLogout, getSession, json } from "./auth.js";
+import { handleLogin, handleSession, handleDevSession, handleLogout, getSession, json } from "./auth.js";
 import {
   cliStart, cliComplete, cliPoll,
   listMachines, listSharedWithMe, listReachableMachines, deleteMachine,
@@ -34,6 +36,9 @@ export default {
     const url = new URL(request.url);
     const p = url.pathname;
 
+    if (p === "/mcp") return handleMcp(request, env);
+    if (p === "/.well-known/oauth-protected-resource" || p === "/.well-known/oauth-protected-resource/mcp" ||
+        p === "/.well-known/oauth-authorization-server" || p.startsWith("/oauth/")) return handleOAuth(request, env);
     if (p === "/app-login" || p.startsWith("/app/") || p.startsWith("/api/v1/") || p === "/api/apps" || p.startsWith("/api/apps/")) return handleApp(request, env);
 
     if (p === "/ws") {
@@ -46,6 +51,7 @@ export default {
     // ---- auth / session ----
     if (p === "/auth/login") return handleLogin(url);
     if (p === "/auth/session" && request.method === "POST") return handleSession(request, env);
+    if (p === "/auth/dev-session") return handleDevSession(request, env);
     if (p === "/auth/logout" && request.method === "POST") return handleLogout();
     if (p === "/auth/me") {
       const s = await getSession(request, env);

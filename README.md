@@ -439,6 +439,8 @@ npx wrangler d1 execute switchboard_db --remote --file migrations/0002_add_peer.
 npx wrangler d1 execute switchboard_db --remote --file migrations/0004_add_grants.sql
 npx wrangler d1 execute switchboard_db --remote --file migrations/0005_add_share_codes.sql
 npx wrangler d1 execute switchboard_db --remote --file migrations/0006_add_platform_arch.sql
+npx wrangler d1 execute switchboard_db --remote --file migrations/0007_add_app_tokens.sql
+npx wrangler d1 execute switchboard_db --remote --file migrations/0008_mcp_oauth.sql
 ```
 
 Those files are the historical/manual upgrade path for databases created before
@@ -471,6 +473,15 @@ To serve it on your own domain, add a route in `wrangler.jsonc`:
 > author's shared auth broker (`auth.lfkdsk.org`) and OAuth app. A fresh deploy
 > works great in **token mode** out of the box; to get the account dashboard on
 > your own domain, point `src/auth.js` at your own GitHub OAuth app and callback.
+
+### Remote MCP connectors
+
+The Worker exposes a scoped Streamable HTTP MCP server at `/mcp`, with OAuth
+2.1 discovery, DCR, PKCE, refresh rotation, machine selection, audit, and
+dashboard revocation. Claude.ai and ChatGPT can connect through OAuth; clients
+without OAuth can use a shown-once dashboard token. See the bilingual
+[remote MCP guide](docs/mcp.md) for exact connector callbacks and the security
+model.
 
 ### Local development
 
@@ -619,6 +630,8 @@ and never include command-line arguments (those routinely carry secrets).
 | `src/circuit.js` | The `Circuit` Durable Object — the per-token/per-machine relay |
 | `src/account-session-protocol.js` | Trusted account-session envelopes and audience routing |
 | `src/auth.js` | GitHub OAuth sessions (HMAC-signed cookies) |
+| `src/oauth.js` | OAuth 2.1 metadata, DCR, PKCE consent, token rotation and revoke |
+| `src/mcp.js` | Stateless Streamable HTTP MCP endpoint and scoped remote-machine tools |
 | `src/registry.js` | D1 bookkeeping: machines, sharing grants, agent tokens, CLI-login handshake |
 | `public/index.html` | The browser app — terminal, tabs, dashboard, file transfer |
 | `public/cli-login.html` | The `switchboard login` authorization page |
@@ -626,6 +639,7 @@ and never include command-line arguments (those routinely carry secrets).
 | `schema.sql` | D1 schema |
 | `migrations/` | Incremental D1 changes, for databases that predate a column |
 | `deploy-migrations/` | Wrangler-tracked production D1 migrations applied by CI |
+| `docs/mcp.md` | Claude.ai, ChatGPT and Pioneer remote MCP setup and security model |
 | `wrangler.jsonc` | Cloudflare config (DO binding, D1, routes, static assets) |
 | `cli/` | `@switch-board/cli` — the host daemon |
 | `cli/activity.js` | Host activity: shell processes, top-by-cpu, Claude Code sessions |

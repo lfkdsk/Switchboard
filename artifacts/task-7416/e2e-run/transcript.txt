@@ -1,0 +1,20 @@
+Switchboard task 7416 local end-to-end (tokens/cookies/codes redacted)
+Worker origin: http://127.0.0.1:43657
+Disposable state root: /tmp/switchboard-mcp-e2e-[TEMP]
+PASS local D1: schema.sql applied to a fresh disposable database
+PASS Worker: wrangler dev is serving the Worker, Durable Object, assets, and local D1
+PASS dev-only login: explicit bypass on a loopback host minted a redacted session cookie
+PASS real CLI: login handshake registered an online peer-enabled throwaway node (hostname and machine id redacted)
+PASS DCR: registered a public client with an exact loopback redirect URI
+PASS consent UI: shows client name + redirect host; read scopes are preselected and exec is opt-in
+PASS OAuth code flow: PKCE S256 + exact redirect/resource issued redacted 1h access and 30d refresh credentials
+PASS code single-use: replaying the authorization code returns invalid_grant
+PASS MCP negotiation: legacy initialize and current 2026-07-28 server/discover both succeeded
+PASS tools/list scope filter: exec, fs_list, fs_read, fs_search, fs_stat, list_machines; fs_write absent
+PASS list_machines: selected throwaway node is visible and online
+PASS fs_list ~: the daemon listed only its disposable HOME root
+PASS exec: `echo ok` completed through Worker → Durable Object → real CLI daemon
+PASS audit: 3 connector operations recorded with the client name, including exec
+PASS refresh rotation: new redacted access/refresh pair issued; old refresh token rejected
+PASS dashboard revoke: grant was listed, then both access (401 + RFC 9728 challenge) and refresh were killed
+RESULT: PASS — full disposable OAuth 2.1 + remote MCP flow completed without deployment or remote D1 access

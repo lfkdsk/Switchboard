@@ -118,6 +118,27 @@ export async function handleSession(request, env) {
   return json({ id: gh.id, login: gh.login }, 200, { "set-cookie": sessionCookie(token) });
 }
 
+// Local end-to-end tests cannot automate the shared GitHub broker. This route
+// is deliberately unreachable unless both gates hold: an explicit dev-only
+// binding and a loopback request URL. Setting the binding in production is not
+// sufficient, and a localhost request without the binding is also refused.
+export async function handleDevSession(request, env) {
+  const host = new URL(request.url).hostname;
+  const loopback = host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+  if (env.DEV_SESSION_BYPASS !== "1" || !loopback) return json({ error: "not_found" }, 404);
+  if (request.method !== "POST") return json({ error: "method_not_allowed" }, 405, { allow: "POST" });
+  let body = {};
+  try { body = await request.json(); } catch {}
+  const id = String(env.DEV_SESSION_ACCOUNT_ID || body.id || "switchboard-dev");
+  const login = String(env.DEV_SESSION_ACCOUNT_LOGIN || body.login || "switchboard-dev");
+  if (!id || id.length > 100 || !login || login.length > 100) return json({ error: "invalid_identity" }, 400);
+  const token = await signSession(
+    { id, login, exp: Math.floor(Date.now() / 1000) + SESSION_TTL },
+    env.SESSION_SECRET,
+  );
+  return json({ id, login, dev_only: true }, 200, { "set-cookie": sessionCookie(token), "cache-control": "no-store" });
+}
+
 export function handleLogout() {
   return json({ ok: true }, 200, { "set-cookie": clearCookie() });
 }

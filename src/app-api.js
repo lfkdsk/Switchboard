@@ -33,7 +33,14 @@ async function body(request) {
 export async function clientToken(env, request) {
   const token = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') || '')?.[1];
   if (!token) return null;
-  return env.DB.prepare('SELECT * FROM client_tokens WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?').bind(await hash(token), Date.now()).first();
+  const tokenHash = await hash(token), now = Date.now();
+  const app = await env.DB.prepare('SELECT * FROM client_tokens WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?')
+    .bind(tokenHash, now).first();
+  if (app) return { ...app, token_kind: 'app' };
+  return env.DB.prepare(`SELECT id,access_token_hash AS token_hash,account_id,app,scopes,nodes,
+    created_at,access_expires_at AS expires_at,revoked_at,'oauth' AS token_kind
+    FROM oauth_grants WHERE access_token_hash=? AND revoked_at IS NULL AND access_expires_at>?`)
+    .bind(tokenHash, now).first();
 }
 async function login(env, state) {
   return env.DB.prepare('SELECT * FROM app_logins WHERE state=? AND expires_at>?').bind(state || '', Date.now()).first();
@@ -111,13 +118,37 @@ export async function handleApp(request, env) {
       return new Response(null, { status: 302, headers: { location: target.href, 'cache-control': 'no-store' } });
     }
     if (p === '/api/apps' && request.method === 'GET') {
-      const { results } = await env.DB.prepare('SELECT id,app,scopes,nodes,created_at,expires_at,revoked_at FROM client_tokens WHERE account_id=? ORDER BY created_at DESC LIMIT 100').bind(session.id).all();
+      const { results } = await env.DB.prepare(`SELECT * FROM (
+        SELECT id,app,scopes,nodes,created_at,expires_at,NULL AS refresh_expires_at,revoked_at,'app' AS kind
+          FROM client_tokens WHERE account_id=?
+        UNION ALL
+        SELECT id,app,scopes,nodes,created_at,access_expires_at AS expires_at,refresh_expires_at,revoked_at,'oauth' AS kind
+          FROM oauth_grants WHERE account_id=?
+      ) ORDER BY created_at DESC LIMIT 100`).bind(session.id, session.id).all();
       return reply({ apps: results });
+    }
+    if (p === '/api/apps/manual' && request.method === 'POST') {
+      sameOrigin(request);
+      const b = await body(request), app = typeof b.app === 'string' ? b.app.trim() : '';
+      const scopes = Array.isArray(b.scopes) ? [...new Set(b.scopes)] : [];
+      const nodes = Array.isArray(b.nodes) ? [...new Set(b.nodes)] : [];
+      if (!app || app.length > 100 || !scopes.length || scopes.some(scope => !SCOPES.includes(scope)) ||
+          nodes.some(node => typeof node !== 'string')) fail('invalid_request');
+      const reachable = await listReachableMachines(env, session.id);
+      if (nodes.some(node => !reachable.some(machine => machine.machine_id === node))) fail('invalid_selection');
+      const token = random(), id = crypto.randomUUID(), now = Date.now(), expiresAt = now + TTL;
+      await env.DB.prepare(`INSERT INTO client_tokens
+        (id,token_hash,account_id,app,scopes,nodes,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?)`)
+        .bind(id, await hash(token), session.id, app, JSON.stringify(scopes), JSON.stringify(nodes), now, expiresAt).run();
+      return reply({ id, access_token: token, token_type: 'Bearer', expires_at: expiresAt, scopes, nodes });
     }
     if (p === '/api/apps/revoke' && request.method === 'POST') {
       sameOrigin(request);
       const b = await body(request);
-      await env.DB.prepare('UPDATE client_tokens SET revoked_at=? WHERE id=? AND account_id=?').bind(Date.now(), b.id, session.id).run();
+      if (b.kind != null && !['app', 'oauth'].includes(b.kind)) fail('invalid_request');
+      const now = Date.now();
+      if (b.kind !== 'oauth') await env.DB.prepare('UPDATE client_tokens SET revoked_at=? WHERE id=? AND account_id=?').bind(now, b.id, session.id).run();
+      if (b.kind !== 'app') await env.DB.prepare('UPDATE oauth_grants SET revoked_at=?,updated_at=? WHERE id=? AND account_id=?').bind(now, now, b.id, session.id).run();
       return reply({ ok: true });
     }
     if (p === '/api/apps/audit' && request.method === 'GET') {
@@ -135,7 +166,14 @@ async function api(request, env, url) {
     token = await clientToken(env, request);
     if (!token) fail('invalid_token', 401);
     if (url.pathname === '/api/v1/token/revoke' && request.method === 'POST') {
-      await env.DB.prepare('UPDATE client_tokens SET revoked_at=? WHERE id=? AND account_id=?').bind(Date.now(), token.id, token.account_id).run();
+      const now = Date.now();
+      if (token.token_kind === 'oauth') {
+        await env.DB.prepare('UPDATE oauth_grants SET revoked_at=?,updated_at=? WHERE id=? AND account_id=?')
+          .bind(now, now, token.id, token.account_id).run();
+      } else {
+        await env.DB.prepare('UPDATE client_tokens SET revoked_at=? WHERE id=? AND account_id=?')
+          .bind(now, token.id, token.account_id).run();
+      }
       result = 'ok'; return reply({ ok: true });
     }
     const scopes = JSON.parse(token.scopes), nodes = JSON.parse(token.nodes);
@@ -156,14 +194,19 @@ async function api(request, env, url) {
     if (!access) fail('node_forbidden', 403);
     if (!access.peer) fail('peer_denied', 403);
     if (operation === 'exec' && (typeof b.cmd !== 'string' || !b.cmd.trim() || b.cmd.length > 32768 ||
-        (b.cwd != null && typeof b.cwd !== 'string') || (b.timeout != null && (!Number.isInteger(b.timeout) || b.timeout < 1 || b.timeout > 120000)))) fail('invalid_exec');
+        (b.cwd != null && typeof b.cwd !== 'string') || (b.timeout != null && (!Number.isInteger(b.timeout) || b.timeout < 1 || b.timeout > 600000)))) fail('invalid_exec');
     const response = await nodeRequest(env, machine, token.account_id, access, operation, b);
     result = response.error || 'ok';
     return reply(response, response.error ? (response.error === 'node_outdated' ? 426 : 400) : 200);
   } catch (e) {
     result = e.status ? e.message : 'internal_error'; return reply({ error: result }, e.status || 500);
   } finally {
-    await env.DB.prepare(`INSERT INTO app_audit (id,created_at,account_id,app,machine_id,operation,summary,result,duration_ms) VALUES (?,?,?,?,?,?,?,?,?)`)
-      .bind(crypto.randomUUID(), started, token?.account_id || null, token?.app || null, machine, operation, summary, result, Date.now() - started).run();
+    await writeAudit(env, { createdAt: started, token, machine, operation, summary, result, durationMs: Date.now() - started });
   }
+}
+
+export async function writeAudit(env, { createdAt = Date.now(), token = null, machine = null, operation, summary = '', result, durationMs = 0 }) {
+  await env.DB.prepare(`INSERT INTO app_audit (id,created_at,account_id,app,machine_id,operation,summary,result,duration_ms) VALUES (?,?,?,?,?,?,?,?,?)`)
+    .bind(crypto.randomUUID(), createdAt, token?.account_id || null, token?.app || null, machine,
+      String(operation || '').slice(0, 200), String(summary || '').slice(0, 256), String(result || 'internal_error'), Math.max(0, Math.trunc(durationMs))).run();
 }

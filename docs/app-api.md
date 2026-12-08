@@ -85,7 +85,7 @@ Limits:
   regex evaluation; at most eight concurrent fs requests per daemon.
 - Exec uses the existing non-PTY peer exec channel and configured shell, without
   login-shell mode. `cwd` defaults to the daemon user's home. `timeout` is in
-  milliseconds, defaults to 30,000, maximum 120,000. Deadline kills the process
+  milliseconds, defaults to 30,000, maximum 600,000. Deadline kills the process
   group with SIGKILL on Unix; Windows uses `taskkill /T /F`. HTTP retains at most
   1 MiB combined stdout/stderr and reports `truncated`. Nonzero exit status is a
   normal result. This API cannot request detached jobs, stdin, or uploads.
@@ -118,11 +118,12 @@ but does not show anonymous failures in a user's dashboard.
 
 1. Review and merge the change using the repository release process. For local
    validation use `npm ci`, `npm ci --prefix cli`, and `npm test` (Node 22).
-2. Apply `migrations/0007_add_app_tokens.sql` for installations managing historical
-   SQL files manually. The same migration is
-   `deploy-migrations/0003_add_app_tokens.sql` for the configured Wrangler/CI
-   migration ledger. Use one migration path, not both. Fresh installations can
-   use the synchronized `schema.sql`. All changes are additive, using IF NOT EXISTS.
+2. Apply `migrations/0007_add_app_tokens.sql`, then
+   `migrations/0008_mcp_oauth.sql`, for installations managing historical SQL
+   files manually. The corresponding Wrangler/CI ledger files are
+   `deploy-migrations/0003_add_app_tokens.sql` and
+   `deploy-migrations/0004_mcp_oauth.sql`. Use one migration path, not both.
+   Fresh installations can use the synchronized `schema.sql`.
 3. Existing production CI applies `deploy-migrations/` before publishing the
    Worker. An operator-approved release must apply this migration first, then
    publish the Worker/assets with `APP_RETURN_TO_ALLOWLIST` set appropriately.
@@ -140,9 +141,10 @@ but does not show anonymous failures in a user's dashboard.
 - Revocation/expiry prevents subsequent authentication immediately. A client-token
   revoke does not cancel an operation that already passed authorization. Share
   revocation closes that account's existing relay sockets through existing logic.
-- No per-command approval UI, MCP endpoint, refresh tokens or per-token root
-  restrictions are included. Application consumers should add their own write/
-  exec confirmation flow as appropriate.
+- This legacy `/app/*` authorization flow still issues one 30-day access token
+  without refresh. Remote MCP clients should use the OAuth 2.1 flow documented
+  in `docs/mcp.md`; there is still no per-command approval UI or per-token root
+  selector, so clients should confirm write/exec calls as appropriate.
 - Root canonicalization and no-follow file opens reject ordinary traversal and
   symlink escapes. This is not an OS sandbox against a hostile local process
   concurrently replacing parent directories; isolate the daemon user at the OS

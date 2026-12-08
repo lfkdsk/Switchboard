@@ -10,7 +10,7 @@ function killProcessTree(child) {
   }
 }
 function execDeadline(child, timeout, onTimeout) {
-  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 120000) return () => {};
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > 600000) return () => {};
   const timer = setTimeout(() => { onTimeout(); killProcessTree(child); }, timeout);
   const clear = () => clearTimeout(timer);
   child.once('close', clear); child.once('error', clear);
