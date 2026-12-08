@@ -69,5 +69,11 @@ test('exec deadline kills the whole process group, including a SIGTERM-ignoring 
   const [code,signal] = await once(child,'close');
   assert.equal(code,null); assert.equal(signal,'SIGKILL'); assert.equal(timedOut,true);
   assert.ok(Date.now()-started<3000);
-  assert.throws(() => process.kill(-child.pid,0),{code:'ESRCH'});
+  // A SIGKILLed descendant can linger as a zombie until it is reaped; wait for the group to vanish.
+  let gone = false;
+  for (let i = 0; i < 40 && !gone; i++) {
+    try { process.kill(-child.pid,0); await new Promise(r => setTimeout(r,50)); }
+    catch (err) { assert.equal(err.code,'ESRCH'); gone = true; }
+  }
+  assert.ok(gone,'process group still alive 2s after the deadline');
 });
