@@ -1,6 +1,7 @@
-import { getSession, json } from './auth.js';
+import { getSession, json, sameOriginPost } from './auth.js';
 import { SCOPES, hash } from './app-api.js';
 import { listReachableMachines } from './registry.js';
+
 
 const PRODUCTION_ORIGIN = 'https://shell.lfkdsk.org';
 const ACCESS_TTL = 60 * 60 * 1000;
@@ -269,7 +270,7 @@ function consentPage(request, row, machines, csrf) {
       headers: noStore({
         'content-type': 'text/html; charset=utf-8',
         'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
-        'referrer-policy': 'no-referrer',
+        'referrer-policy': 'same-origin',
       }),
     });
 }
@@ -289,7 +290,7 @@ async function authorizeGet(request, env, url) {
 }
 
 async function authorizePost(request, env) {
-  if (request.headers.get('origin') !== new URL(request.url).origin) fail('invalid_request', 403, 'invalid Origin');
+  if (!sameOriginPost(request)) fail('invalid_request', 403, 'invalid Origin');
   const session = await getSession(request, env);
   if (!session) fail('access_denied', 401, 'sign in before approving a connector');
   const form = await formBody(request), row = await authorizationRow(env, form.get('request_id'));
