@@ -1,0 +1,41 @@
+name: CLI publish
+
+# Push a tag like cli-v1.4.0 (matching cli/package.json) to test and publish
+# @switch-board/cli to npm. Preferred auth: npm Trusted Publishing (OIDC) — on
+# npmjs.com, package @switch-board/cli > Settings > Trusted publisher > GitHub
+# Actions: owner lfkdsk, repo Switchboard, workflow cli-publish.yml. No secret
+# needed. Fallback: a repository secret NPM_TOKEN with publish rights.
+on:
+  push:
+    tags: ['cli-v*']
+
+permissions:
+  contents: read
+  id-token: write   # npm provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Tag matches package version
+        run: |
+          want="${GITHUB_REF_NAME#cli-v}"
+          have="$(node -p "require('./package.json').version")"
+          test "$want" = "$have" || { echo "tag $GITHUB_REF_NAME != package $have"; exit 1; }
+      - name: npm with trusted publishing support (>= 11.5.1)
+        run: npm install -g npm@^11.5.1
+      - run: npm ci
+      - name: Tests
+        working-directory: .
+        run: npm ci && npm test
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

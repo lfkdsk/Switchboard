@@ -1,6 +1,6 @@
 {
   "name": "@switch-board/cli",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Switchboard CLI — exposes this machine's shell to a Switchboard relay and reaches your other machines with exec, file copy, jobs, and interactive shells.",
   "license": "MIT",
   "bin": {
