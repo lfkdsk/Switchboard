@@ -75,7 +75,8 @@ test("help and version remain successful without a subcommand", (t) => {
   }
   const version = runCli(home, ["--version"]);
   assert.equal(version.status, 0, output(version));
-  assert.match(version.stdout, /^1\.3\.0\s*$/);
+  const expected = JSON.parse(fs.readFileSync(new URL("../cli/package.json", import.meta.url), "utf8")).version;
+  assert.equal(version.stdout.trim(), expected);
   assert.equal(fs.existsSync(path.join(home, ".switchboard")), false);
 });
 
