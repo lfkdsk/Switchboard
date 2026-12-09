@@ -19,3 +19,14 @@ test('foreign or missing Origin is rejected', () => {
   assert.equal(sameOriginPost(req({ origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' })), false);
   assert.equal(sameOriginPost(req({})), false);
 });
+
+import { consentFormAction } from '../src/auth.js';
+
+test("consent CSP form-action allows exactly the client's redirect origin (Chrome applies it to the post-submit redirect)", () => {
+  assert.equal(consentFormAction('https://chatgpt.com/connector_platform_oauth_redirect'), "form-action 'self' https://chatgpt.com");
+  assert.equal(consentFormAction('https://fleet.lfkdsk.org/chat/switchboard/callback'), "form-action 'self' https://fleet.lfkdsk.org");
+  assert.equal(consentFormAction('http://127.0.0.1:6274/oauth/callback'), "form-action 'self' http://127.0.0.1:6274");
+  assert.equal(consentFormAction('http://evil.example/cb'), "form-action 'self'");      // plain http off-loopback: no
+  assert.equal(consentFormAction("https://a.example/x'; script-src *"), "form-action 'self' https://a.example");
+  assert.equal(consentFormAction('not a url'), "form-action 'self'");
+});
