@@ -148,6 +148,13 @@
   #drop { position: fixed; inset: 0; background: rgba(47,129,247,.12); border: 2px dashed var(--accent); display: none; align-items: center; justify-content: center; font-size: 16px; color: var(--accent); z-index: 30; }
   #drop.show { display: flex; }
   [hidden] { display: none !important; }
+  .app-audit > summary { cursor: pointer; list-style: none; margin: 22px 0 8px; }
+  .app-audit > summary::-webkit-details-marker { display: none; }
+  .app-audit > summary::before { content: "▸ "; opacity: .6; }
+  .app-audit[open] > summary::before { content: "▾ "; }
+  .audit-row > summary { cursor: pointer; padding: 3px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }
+  .audit-detail { white-space: pre-wrap; word-break: break-all; margin: 4px 0 10px 14px; opacity: .8; font-size: 12px; }
+  .audit-ok { color: #2ea043; } .audit-bad { color: #d29922; }
 </style>
 </head>
 <body>
@@ -222,7 +229,7 @@
         </div>
       </section>
       <div id="appList"></div>
-      <h2>Recent application operations</h2><pre id="appAudit" style="white-space:pre-wrap"></pre>
+      <details id="appAuditBox" class="app-audit"><summary><h2 style="display:inline">Recent application operations</h2> <span id="appAuditCount" class="muted"></span></summary><div id="appAudit"></div></details>
       <div class="dash-onboard">
         <div class="card">
           <h1 style="font-size:15px">Add a machine</h1>
@@ -373,8 +380,35 @@
     // ---- dashboard ---------------------------------------------------------
     function goDashboard() {
       cleanUrl(); // drop ?machine=/?token= when returning to the machines list
-      showView("dashboard"); renderDashboard(); void renderApps();
+      showView("dashboard"); void renderDashboard().finally(() => renderApps()); // apps list names machines
       if (!dashTimer) dashTimer = setInterval(() => renderDashboard(true), 3000); // live status/latency
+    }
+    // Connector activity log: collapsed by default, machine names instead of ids, one short line per
+    // operation; the full command/path only appears when that row is expanded. All text goes in via
+    // textContent — summaries are whatever a connector asked to run.
+    const AUDIT_VERB = { exec: "ran a command", fs_read: "read a file", fs_write: "wrote a file", fs_list: "listed a folder",
+      fs_stat: "checked a path", fs_search: "searched files", nodes: "listed machines", list_machines: "listed machines" };
+    function renderAppAudit(ops) {
+      const box = $("appAudit"); box.replaceChildren();
+      const failed = ops.filter(o => o.result !== "ok").length;
+      $("appAuditCount").textContent = ops.length ? `(${ops.length}${failed ? ` · ${failed} failed` : ""})` : "(none)";
+      const names = new Map((dashboardMachines || []).map(m => [m.machine_id, m.name || m.machine_id.slice(0, 8)]));
+      for (const o of ops) {
+        const row = document.createElement("details"), head = document.createElement("summary");
+        row.className = "audit-row";
+        const when = new Date(o.created_at).toLocaleString([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
+        const op = String(o.operation || "").replace(/^\/api\/v1\/nodes\/?$/, "nodes");
+        const where = o.machine_id ? (names.get(o.machine_id) || o.machine_id.slice(0, 8)) : "";
+        const ok = o.result === "ok";
+        const status = document.createElement("span");
+        status.className = ok ? "audit-ok" : "audit-bad"; status.textContent = ok ? "ok" : String(o.result || "error");
+        head.append(`${when} · ${o.app} · ${AUDIT_VERB[op] || op}${where ? ` on ${where}` : ""} · `, status);
+        const detail = document.createElement("pre");
+        detail.className = "audit-detail";
+        detail.textContent = `${o.summary || "(no details)"}\n${o.duration_ms}ms${o.machine_id ? ` · machine ${o.machine_id}` : ""}`;
+        row.append(head, detail); box.append(row);
+      }
+      if (!ops.length) box.textContent = "No recent operations";
     }
     async function renderApps() {
       try {
@@ -396,7 +430,7 @@
           row.append(button); $("appList").append(row);
         }
         if (!(apps.apps || []).length) $("appList").textContent = "No authorized applications";
-        $("appAudit").textContent = (audit.operations || []).map(a => `${new Date(a.created_at).toLocaleString()} · ${a.app} · ${a.machine_id || "—"} · ${a.operation} ${a.summary} · ${a.result} (${a.duration_ms}ms)`).join("\n") || "No recent operations";
+        renderAppAudit(audit.operations || []);
       } catch { $("appList").textContent = "Could not load applications"; }
     }
     function closeConnectorToken() {
