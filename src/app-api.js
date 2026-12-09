@@ -1,4 +1,4 @@
-import { json, getSession } from './auth.js';
+import { json, getSession, sameOriginPost } from './auth.js';
 import { listReachableMachines, machineAccess } from './registry.js';
 import { nodeRequest } from './node-request.js';
 
@@ -46,7 +46,7 @@ async function login(env, state) {
   return env.DB.prepare('SELECT * FROM app_logins WHERE state=? AND expires_at>?').bind(state || '', Date.now()).first();
 }
 function sameOrigin(request) {
-  if (request.headers.get('origin') !== new URL(request.url).origin) fail('invalid_origin', 403);
+  if (!sameOriginPost(request)) fail('invalid_origin', 403);
 }
 export async function handleApp(request, env) {
   const url = new URL(request.url), p = url.pathname;
@@ -97,7 +97,7 @@ export async function handleApp(request, env) {
         <h2>Machines</h2><p>Selected machines only; future machines require new authorization.</p>
         ${machines.map(m => `<label><input type="checkbox" name="nodes" value="${escape(m.machine_id)}" checked>${escape(m.name || m.machine_id)} (${m.shared ? 'shared' : 'owned'})</label><br>`).join('')}
         <button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></form>`,
-        { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", 'referrer-policy': 'no-referrer' } });
+        { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'", 'referrer-policy': 'same-origin' } });
     }
     if (!session) fail('not_signed_in', 401);
     if (p === '/app/complete' && request.method === 'POST') {

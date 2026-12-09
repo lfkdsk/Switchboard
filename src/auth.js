@@ -142,3 +142,13 @@ export async function handleDevSession(request, env) {
 export function handleLogout() {
   return json({ ok: true }, 200, { "set-cookie": clearCookie() });
 }
+
+// A same-origin form POST normally carries Origin: <this origin>. Browsers send "null" instead
+// when the page's referrer policy is no-referrer (Fetch spec) and in a few privacy modes; accept
+// that only when the browser itself vouches the request is same-origin. The CSRF token is still
+// checked by the caller.
+export function sameOriginPost(request) {
+  const origin = request.headers.get('origin');
+  if (origin === new URL(request.url).origin) return true;
+  return origin === 'null' && request.headers.get('sec-fetch-site') === 'same-origin';
+}
