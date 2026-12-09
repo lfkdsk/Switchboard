@@ -1,0 +1,21 @@
+{
+  "mcpServers": {
+    "switchboard": {
+      "url": "https://shell.lfkdsk.org/mcp",
+      "extensions": {
+        "com.openai": {
+          "auth": {
+            "type": "oauth",
+            "authorizationUrl": "https://shell.lfkdsk.org/oauth/authorize",
+            "tokenUrl": "https://shell.lfkdsk.org/oauth/token",
+            "registrationUrl": "https://shell.lfkdsk.org/oauth/register",
+            "resource": "https://shell.lfkdsk.org/mcp",
+            "client": {
+              "mode": "dcr"
+            }
+          }
+        }
+      }
+    }
+  }
+}

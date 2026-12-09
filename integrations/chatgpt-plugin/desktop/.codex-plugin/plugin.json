@@ -1,0 +1,36 @@
+{
+  "name": "switchboard",
+  "version": "1.0.0",
+  "description": "Use your own Switchboard machines from ChatGPT: list machines, read and search files, and (when granted) write files or run commands.",
+  "author": {
+    "name": "lfkdsk",
+    "url": "https://github.com/lfkdsk"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Switchboard",
+    "shortDescription": "Work on your own machines",
+    "longDescription": "Switchboard lets ChatGPT reach the machines you connected to Switchboard (shell.lfkdsk.org): list them, browse and read files, search, and — only if you granted it — write files or run commands. Access is limited to the machines and permissions you pick on the authorization page, every call is audited, and you can revoke it any time from the Switchboard dashboard.",
+    "developerName": "lfkdsk",
+    "category": "Productivity",
+    "capabilities": [
+      "List machines",
+      "Read and search files",
+      "Write files (opt-in)",
+      "Run commands (opt-in)"
+    ],
+    "websiteURL": "https://shell.lfkdsk.org",
+    "supportURL": "https://shell.lfkdsk.org",
+    "privacyPolicyURL": "https://shell.lfkdsk.org",
+    "termsOfServiceURL": "https://shell.lfkdsk.org",
+    "defaultPrompt": [
+      "列出我的 Switchboard 机器，哪些在线？",
+      "在 NAS 上看看 ~/Code 下有哪些项目",
+      "在我的 Linux 机器上查一下磁盘和内存占用"
+    ],
+    "brandColor": "#2F81F7",
+    "logo": "./assets/icon.png",
+    "composerIcon": "./assets/composer-icon.png"
+  }
+}
