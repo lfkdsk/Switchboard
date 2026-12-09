@@ -1,0 +1,37 @@
+name: CLI publish
+
+# Push a tag like cli-v1.4.0 (matching cli/package.json) to test and publish
+# @switch-board/cli to npm. Needs the repository secret NPM_TOKEN (an npm
+# automation/granular token with publish rights on @switch-board/cli).
+on:
+  push:
+    tags: ['cli-v*']
+
+permissions:
+  contents: read
+  id-token: write   # npm provenance
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Tag matches package version
+        run: |
+          want="${GITHUB_REF_NAME#cli-v}"
+          have="$(node -p "require('./package.json').version")"
+          test "$want" = "$have" || { echo "tag $GITHUB_REF_NAME != package $have"; exit 1; }
+      - run: npm ci
+      - name: Tests
+        working-directory: .
+        run: npm ci && npm test
+      - run: npm publish --provenance --access public
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
