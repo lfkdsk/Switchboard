@@ -1,4 +1,4 @@
-import { getSession, json, sameOriginPost } from './auth.js';
+import { consentFormAction, getSession, json, sameOriginPost } from './auth.js';
 import { SCOPES, hash } from './app-api.js';
 import { listReachableMachines } from './registry.js';
 
@@ -269,7 +269,7 @@ function consentPage(request, row, machines, csrf) {
     <div class="actions"><button name="decision" value="allow">Allow</button><button name="decision" value="deny">Deny</button></div></form></html>`, {
       headers: noStore({
         'content-type': 'text/html; charset=utf-8',
-        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'",
+        'content-security-policy': `default-src 'none'; style-src 'unsafe-inline'; ${consentFormAction(row.redirect_uri)}; frame-ancestors 'none'; base-uri 'none'`,
         'referrer-policy': 'same-origin',
       }),
     });
@@ -294,7 +294,8 @@ async function authorizePost(request, env) {
   const session = await getSession(request, env);
   if (!session) fail('access_denied', 401, 'sign in before approving a connector');
   const form = await formBody(request), row = await authorizationRow(env, form.get('request_id'));
-  if (!row || row.status !== 'pending') fail('invalid_request', 400, 'authorization request is invalid or expired');
+  if (row && row.status !== 'pending') fail('invalid_request', 400, 'this authorization was already answered; return to the app and reconnect if it did not finish');
+  if (!row) fail('invalid_request', 400, 'authorization request is invalid or expired; return to the app and start the connection again');
   if (form.get('csrf') !== await hash((request.headers.get('cookie') || '') + row.id)) fail('invalid_request', 403, 'invalid CSRF token');
   const decision = form.get('decision');
   if (!['allow', 'deny'].includes(decision)) fail('invalid_request', 400, 'invalid consent decision');
