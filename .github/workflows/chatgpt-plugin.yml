@@ -1,0 +1,41 @@
+name: ChatGPT plugin
+
+# Attach the ChatGPT plugin ZIPs (integrations/chatgpt-plugin) to the GitHub
+# Release of every v* tag, next to the app installers. Can also be run by hand
+# for an existing tag (e.g. to backfill a release).
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to attach the plugin to (e.g. v0.7.0)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  plugin:
+    runs-on: ubuntu-latest
+    steps:
+      # Tag pushes build from that tag; a manual run builds from the branch it was
+      # started on (main) and only attaches to the given tag's release.
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Check manifests and build ZIPs
+        run: |
+          node --experimental-default-type=module --test tests/chatgpt-plugin.test.mjs
+          node integrations/chatgpt-plugin/build.mjs
+          cp integrations/chatgpt-plugin/assets/icon-dialog.png integrations/chatgpt-plugin/dist/switchboard-chatgpt-icon.png
+          ls -l integrations/chatgpt-plugin/dist
+      - name: Attach to the release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
+          files: |
+            integrations/chatgpt-plugin/dist/switchboard-chatgpt-upload.zip
+            integrations/chatgpt-plugin/dist/switchboard-chatgpt-desktop.zip
+            integrations/chatgpt-plugin/dist/switchboard-chatgpt-icon.png
