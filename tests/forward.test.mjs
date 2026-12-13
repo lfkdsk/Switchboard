@@ -1,0 +1,331 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import net from 'node:net';
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import peer from '../cli/peer.js';
+import tcp from '../cli/lib/tcp-forward.js';
+import { stampBrowserMessage, routeDaemonMessage, routeAllowsBrowser } from '../src/account-session-protocol.js';
+
+const require = createRequire(new URL('../cli/index.js', import.meta.url));
+const { WebSocket, WebSocketServer } = require('ws');
+const root = path.resolve(import.meta.dirname, '..');
+const delay = (ms) => new Promise(r => setTimeout(r, ms));
+async function listen(server) {
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  return server.address().port;
+}
+async function freePort() {
+  const server = net.createServer();
+  const port = await listen(server);
+  await new Promise(r => server.close(r));
+  return port;
+}
+async function until(predicate) {
+  for (let i = 0; i < 500; i++) { if (predicate()) return; await delay(10); }
+  throw new Error('Timed out waiting for condition');
+}
+
+// Real CLI daemon + client over real WebSockets. The in-process relay uses the
+// Worker's actual identity stamping / response routing helpers, with isolated HOME.
+async function fixture(t, { noPeer = false } = {}) {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'switchboard-forward-'));
+  fs.mkdirSync(path.join(home, '.switchboard'));
+  fs.writeFileSync(path.join(home, '.switchboard/config.json'), JSON.stringify({ agentToken: 'test-token', machineId: 'test-node' }));
+  const server = http.createServer((_req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ nodes: [{ machine_id: 'test-node', name: 'test', online: true, peer: true }] }));
+  });
+  const port = await listen(server);
+  const wss = new WebSocketServer({ server });
+  let daemon, nonce, output = '', old = false;
+  const clients = new Map();
+  const relay = (msg) => { if (daemon?.readyState === 1) daemon.send(JSON.stringify(msg)); };
+  wss.on('connection', (ws, req) => {
+    const url = new URL(req.url, 'http://localhost');
+    if (url.searchParams.get('role') === 'daemon') {
+      daemon = ws;
+      nonce = url.searchParams.get('protocol-nonce');
+      relay({ type: '_relay', event: 'account-sessions', version: 1, nonce, ownerAccountId: 'owner', activeGrants: [] });
+      ws.on('message', (data) => {
+        if (data.toString() === 'ping') { ws.send('pong'); return; }
+        const scoped = routeDaemonMessage(data.toString());
+        if (!scoped || typeof scoped.message !== 'string') return;
+        let message = JSON.parse(scoped.message);
+        if (old && message.type === 'capabilities') message.features = message.features.filter(f => f !== 'tcp-v1');
+        for (const [browser, identity] of clients) {
+          if (browser.readyState === 1 && routeAllowsBrowser(scoped.route, identity, 'owner')) browser.send(JSON.stringify(message));
+        }
+      });
+    } else {
+      const identity = { accountId: 'owner', accessVia: 'owner', clientId: crypto.randomUUID(), protocolNonce: nonce };
+      clients.set(ws, identity);
+      relay({ type: '_relay', event: 'browser-status', online: true, ...identity });
+      ws.on('message', (data) => {
+        if (daemon?.readyState === 1) daemon.send(stampBrowserMessage(data.toString(), identity));
+      });
+      ws.on('close', () => {
+        clients.delete(ws);
+        relay({ type: '_relay', event: 'browser-status', online: false, ...identity });
+      });
+    }
+  });
+  const env = { ...process.env, HOME: home, USERPROFILE: home };
+  for (const key of Object.keys(env)) if (/^(SWITCHBOARD_|WEBTERM_|INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID)/.test(key)) delete env[key];
+  const child = spawn(process.execPath, ['cli/index.js', 'up', '--force', '--server', `http://127.0.0.1:${port}`, ...(noPeer ? ['--no-peer'] : [])], { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  child.stdout.on('data', d => { output += d; });
+  child.stderr.on('data', d => { output += d; });
+  child.on('exit', code => { if (code) console.error('Test daemon exit', code, output); });
+  const notices = [];
+  const forwards = [];
+  t.after(async () => {
+    forwards.forEach(f => f.stop());
+    const exited = child.exitCode !== null ? Promise.resolve() : once(child, 'exit');
+    child.kill('SIGTERM');
+    const kill = setTimeout(() => child.kill('SIGKILL'), 2000);
+    await exited;
+    clearTimeout(kill);
+    for (const ws of wss.clients) ws.terminate();
+    await new Promise(r => wss.close(r));
+    await new Promise(r => server.close(r));
+    fs.rmSync(home, { recursive: true, force: true });
+  });
+  try { await until(() => daemon); } catch (error) { throw new Error(`${error.message}\n${output}`); }
+  const ctx = { server: `http://127.0.0.1:${port}`, agentToken: 'test-token', notify: line => notices.push(line), forwardSignals: false };
+  return {
+    ctx, notices, clients, env,
+    setOld(value) { old = value; },
+    async forward(targetPort, extra = []) {
+      const localPort = await freePort();
+      const result = await peer.cmdForward(ctx, { target: 'test', specs: [`${localPort}:${targetPort}`, ...extra] });
+      forwards.push(result);
+      return { ...result, port: localPort };
+    },
+    async raw() {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?role=browser`);
+      await once(ws, 'open');
+      return ws;
+    },
+  };
+}
+function request(ws, message, type = 'tcp-close') {
+  return new Promise(resolve => {
+    const listener = data => {
+      const msg = JSON.parse(data.toString());
+      if (msg.id === message.id && msg.type === type) { ws.off('message', listener); resolve(msg); }
+    };
+    ws.on('message', listener);
+    ws.send(JSON.stringify(message));
+  });
+}
+async function roundtrip(port, data) {
+  const socket = net.connect({ port, host: '127.0.0.1' });
+  const chunks = [];
+  socket.on('data', d => chunks.push(d));
+  const done = once(socket, 'end');
+  socket.end(data);
+  await done;
+  return Buffer.concat(chunks);
+}
+
+test('forward spec validation and IPv6 syntax', () => {
+  assert.deepEqual(tcp.parseSpec('3425:3425'), { bindHost: '127.0.0.1', localPort: 3425, targetHost: '127.0.0.1', targetPort: 3425 });
+  assert.equal(tcp.parseSpec('127.0.0.1:13425:localhost:3425').targetHost, 'localhost');
+  assert.equal(tcp.parseSpec('[::1]:13425:[::1]:3425').targetHost, '::1');
+  assert.equal(tcp.parseSpec('13425:localhost:3425').localPort, 13425);
+  for (const spec of ['0:1', '1:65536', '1:remote:80', '1::80', '1:2:3:4:5', '1.5:80']) assert.throws(() => tcp.parseSpec(spec));
+});
+
+test('TCP forwarding through CLI daemon and scoped relay', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  const echo = net.createServer({ allowHalfOpen: true }, socket => socket.pipe(socket));
+  const echoPort = await listen(echo);
+  t.after(() => echo.close());
+  const forward = await f.forward(echoPort);
+  await t.test('10 MB random binary roundtrip and client half-close', async () => {
+    const data = crypto.randomBytes(10 * 1024 * 1024);
+    assert.deepEqual(await roundtrip(forward.port, data), data);
+  });
+  await t.test('20 independent concurrent connections', async () => {
+    await Promise.all(Array.from({ length: 20 }, async () => {
+      const data = crypto.randomBytes(128 * 1024);
+      assert.deepEqual(await roundtrip(forward.port, data), data);
+    }));
+  });
+  await t.test('target half-close still permits remaining client input', async () => {
+    let received = '';
+    const app = net.createServer({ allowHalfOpen: true }, socket => {
+      socket.on('data', data => { received += data; });
+      socket.end('target ended first');
+    });
+    const fw = await f.forward(await listen(app));
+    const socket = net.connect({ port: fw.port, host: '127.0.0.1', allowHalfOpen: true });
+    let response = '';
+    socket.on('data', data => { response += data; });
+    await once(socket, 'end');
+    assert.equal(response, 'target ended first');
+    socket.end('client can still send');
+    await until(() => received === 'client can still send');
+    fw.stop();
+    app.close();
+  });
+  await t.test('slow reader gets only one bounded block until it acknowledges', async () => {
+    const app = net.createServer(socket => {
+      socket.on('error', () => {});
+      socket.end(Buffer.alloc(2 * 1024 * 1024, 0xff));
+    });
+    const port = await listen(app);
+    const ws = await f.raw();
+    const blocks = [];
+    const id = crypto.randomUUID();
+    ws.on('message', data => {
+      const msg = JSON.parse(data.toString());
+      if (msg.id === id && msg.type === 'tcp-data') blocks.push(msg);
+    });
+    await request(ws, { type: 'tcp-open', id, host: '127.0.0.1', port }, 'tcp-ready');
+    await until(() => blocks.length === 1);
+    await delay(100);
+    assert.equal(blocks.length, 1);
+    assert.ok(Buffer.from(blocks[0].data, 'base64').length <= 64 * 1024);
+    ws.send(JSON.stringify({ type: 'tcp-ack', id }));
+    await until(() => blocks.length === 2);
+    ws.close();
+    app.close();
+  });
+  await t.test('another client cannot close or write a stream it does not own', async () => {
+    const owner = await f.raw();
+    const other = await f.raw();
+    const id = crypto.randomUUID();
+    await request(owner, { type: 'tcp-open', id, host: '127.0.0.1', port: echoPort }, 'tcp-ready');
+    other.send(JSON.stringify({ type: 'tcp-close', id }));
+    other.send(JSON.stringify({ type: 'tcp-data', id, data: Buffer.from('wrong client').toString('base64') }));
+    await delay(30);
+    const result = await request(owner, { type: 'tcp-data', id, data: Buffer.from('owner only').toString('base64') }, 'tcp-data');
+    assert.equal(Buffer.from(result.data, 'base64').toString(), 'owner only');
+    owner.close();
+    other.close();
+  });
+  await t.test('HTTP and SSE chunks arrive before response ends', async () => {
+    let release;
+    const gate = new Promise(r => { release = r; });
+    const app = http.createServer(async (req, res) => {
+      if (req.url === '/') { res.end('hello via forward'); return; }
+      res.setHeader('Content-Type', 'text/event-stream');
+      res.write('data: first\n\n');
+      await gate;
+      res.write('data: second\n\n');
+      res.end('data: done\n\n');
+    });
+    const port = await listen(app);
+    const fw = await f.forward(port);
+    try {
+      assert.equal(await (await fetch(`http://127.0.0.1:${fw.port}/`)).text(), 'hello via forward');
+      const res = await fetch(`http://127.0.0.1:${fw.port}/events`);
+      const reader = res.body.getReader();
+      assert.equal(Buffer.from((await reader.read()).value).toString(), 'data: first\n\n');
+      release();
+      let tail = '';
+      while (true) { const part = await reader.read(); if (part.done) break; tail += Buffer.from(part.value); }
+      assert.equal(tail, 'data: second\n\ndata: done\n\n');
+    } finally { release(); fw.stop(); app.closeAllConnections(); app.close(); }
+  });
+  await t.test('daemon rejects non-loopback target and invalid port', async () => {
+    const ws = await f.raw();
+    for (const host of ['192.168.1.2', 'example.com', '127.0.0.2', 'localhost.']) {
+      const result = await request(ws, { type: 'tcp-open', id: crypto.randomUUID(), host, port: 80 });
+      assert.match(result.error, /loopback/);
+    }
+    assert.match((await request(ws, { type: 'tcp-open', id: crypto.randomUUID(), host: '127.0.0.1', port: 0 })).error, /port/);
+    ws.close();
+  });
+  await t.test('refused connection closes locally and reports reason', async () => {
+    const fw = await f.forward(await freePort());
+    const socket = net.connect(fw.port, '127.0.0.1');
+    await once(socket, 'close');
+    assert.ok(f.notices.some(line => /ECONNREFUSED/.test(line)));
+    fw.stop();
+  });
+  await t.test('old daemon produces version requirement', async () => {
+    f.setOld(true);
+    await assert.rejects(f.forward(echoPort), /目标机 Switchboard CLI 需要 >= 1\.5\.0/);
+    f.setOld(false);
+  });
+  await t.test('multiple specs and explicit public binding warning', async () => {
+    const other = await freePort();
+    const fw = await f.forward(echoPort, [`0.0.0.0:${other}:${echoPort}`]);
+    assert.deepEqual(await roundtrip(other, Buffer.from('second listener')), Buffer.from('second listener'));
+    assert.ok(f.notices.some(line => /WARNING.*non-loopback/.test(line)));
+    fw.stop();
+  });
+  await t.test('failure binding a later spec cleans up earlier listeners', async () => {
+    const port = await freePort();
+    await assert.rejects(peer.cmdForward(f.ctx, {
+      target: 'test', specs: [`${port}:${echoPort}`, `${port}:${echoPort}`],
+    }), /EADDRINUSE/);
+    const probe = net.createServer();
+    await new Promise((resolve, reject) => {
+      probe.once('error', reject);
+      probe.listen(port, '127.0.0.1', resolve);
+    });
+    probe.close();
+  });
+  await t.test('peer transport disconnect promptly closes target socket', async () => {
+    let targetClosed = false;
+    const app = net.createServer(socket => socket.on('close', () => { targetClosed = true; }));
+    const port = await listen(app);
+    const ws = await f.raw();
+    await request(ws, { type: 'tcp-open', id: crypto.randomUUID(), host: '127.0.0.1', port }, 'tcp-ready');
+    ws.terminate();
+    await until(() => targetClosed);
+    app.close();
+  });
+  await t.test('CLI argument parsing, status output and Ctrl-C cleanup', async () => {
+    const port = await freePort();
+    const child = spawn(process.execPath, ['cli/index.js', 'forward', 'test', `${port}:${echoPort}`, '--server', f.ctx.server], {
+      cwd: root, env: f.env, stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let output = '';
+    child.stdout.on('data', d => { output += d; });
+    child.stderr.on('data', d => { output += d; });
+    try {
+      await until(() => output.includes(`forwarding 127.0.0.1:${port} → test 127.0.0.1:${echoPort}`));
+      const socket = net.connect(port, '127.0.0.1');
+      await once(socket, 'connect');
+      const closed = once(socket, 'close');
+      const exit = once(child, 'exit');
+      child.kill('SIGINT');
+      assert.deepEqual(await exit, [0, null]);
+      await closed;
+      const probe = net.createServer();
+      await new Promise((resolve, reject) => {
+        probe.once('error', reject);
+        probe.listen(port, '127.0.0.1', resolve);
+      });
+      probe.close();
+    } finally { if (child.exitCode === null) child.kill('SIGKILL'); }
+  });
+  await t.test('stop closes active connections and all listeners', async () => {
+    const fw = await f.forward(echoPort);
+    const socket = net.connect(fw.port, '127.0.0.1');
+    await once(socket, 'connect');
+    const closed = once(socket, 'close');
+    fw.stop();
+    await closed;
+    assert.ok(fw.servers.every(server => !server.listening));
+  });
+});
+
+test('daemon --no-peer rejects TCP even if a relay forwards the request', { timeout: 15000 }, async t => {
+  const f = await fixture(t, { noPeer: true });
+  const ws = await f.raw();
+  const result = await request(ws, { type: 'tcp-open', id: 'denied', host: '127.0.0.1', port: 80 });
+  assert.match(result.error, /peer_denied/);
+  ws.close();
+});

@@ -233,7 +233,7 @@ try {
   await waitForHttp(`${origin}/healthz`, relay);
 
   daemon = start("daemon", process.execPath, [
-    path.join(root, "cli/index.js"),
+    path.join(root, "cli/index.js"), "up",
     "--server", origin,
     "--token", token,
     "--force",
@@ -358,7 +358,7 @@ try {
     { timeout: 15000 },
   );
   daemon = start("daemon-restarted", process.execPath, [
-    path.join(root, "cli/index.js"),
+    path.join(root, "cli/index.js"), "up",
     "--server", origin,
     "--token", token,
     "--force",
