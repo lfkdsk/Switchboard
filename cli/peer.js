@@ -28,6 +28,8 @@ const {
   renderHistoryText,
 } = require("./lib/session-text");
 const { finalizeDownload, parseCopyOperands, removeFile } = require("./lib/peer-utils");
+const net = require("node:net");
+const { bridge, parseSpec, LOOPBACK, VERSION_ERROR } = require("./lib/tcp-forward");
 
 const CAPABILITY_TIMEOUT_MS = 2000;
 const PROGRESS_MIN_BYTES = 1024 * 1024;
@@ -1073,7 +1075,7 @@ function requireCapabilities(ws, send, required, purpose) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       cleanup();
-      reject(new Error(`Target daemon is too old for ${purpose}; update Switchboard on the target machine.`));
+      reject(new Error(required.includes("tcp-v1") ? VERSION_ERROR : `Target daemon is too old for ${purpose}; update Switchboard on the target machine.`));
     }, CAPABILITY_TIMEOUT_MS);
     const onMessage = (data, isBinary) => {
       if (isBinary) return;
@@ -1083,7 +1085,7 @@ function requireCapabilities(ws, send, required, purpose) {
       cleanup();
       const missing = required.filter((feature) => !(m.features || []).includes(feature));
       if (missing.length) {
-        reject(new Error(`Target daemon ${m.version || "(unknown version)"} does not support ${purpose}; update it first.`));
+        reject(new Error(required.includes("tcp-v1") ? VERSION_ERROR : `Target daemon ${m.version || "(unknown version)"} does not support ${purpose}; update it first.`));
       } else {
         resolve(m);
       }
@@ -1103,6 +1105,7 @@ function capableSocket(ctx, node, required, purpose) {
       reject(error);
     };
     const ws = peerSocket(ctx, node.machine_id, failed);
+    ws.on("close", () => failed(new Error("Relay connection closed")));
     const send = (obj) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(obj)); };
     ws.on("open", () => {
       requireCapabilities(ws, send, required, purpose)
@@ -1110,6 +1113,109 @@ function capableSocket(ctx, node, required, purpose) {
           (e) => { hangUp(ws); failed(e); });
     });
   });
+}
+
+async function cmdForward(ctx, { target, specs }) {
+  if (!specs?.length) throw new Error("Usage: switchboard forward <node> <spec>...");
+  const parsed = specs.map(parseSpec);
+  const { node } = await pickNode(ctx, target);
+  const ws = await capableSocket(ctx, node, ["tcp-v1"], "TCP forwarding");
+  const send = (message) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(message)); };
+  const report = ctx.notify || ((line) => console.error(line));
+  const servers = [], connections = new Map();
+  const listening = new AbortController();
+  let stopped = false;
+  function stop() {
+    if (stopped) return;
+    stopped = true;
+    listening.abort();
+    for (const server of servers) server.close();
+    for (const entry of connections.values()) entry.close();
+    connections.clear();
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    hangUp(ws);
+  }
+  ws.on("close", stop);
+  ws.on("error", (error) => { report(`forward: ${error.message}`); stop(); });
+  ws.on("message", (data, binary) => {
+    if (binary) return;
+    let msg;
+    try { msg = JSON.parse(data.toString()); } catch { return; }
+    if (msg.type === "_relay" && ["daemon-offline", "access-revoked", "access-expired"].includes(msg.event)) {
+      report(`forward: ${msg.event}`);
+      stop();
+      return;
+    }
+    connections.get(msg.id)?.receive(msg);
+  });
+  if (ctx.forwardSignals !== false) {
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
+  }
+  try {
+    for (const spec of parsed) {
+      if (stopped) throw new Error("Forward connection closed during startup");
+      if (!LOOPBACK.has(spec.bindHost)) report(`WARNING: forwarding listens on non-loopback address ${spec.bindHost}; other machines may connect.`);
+      const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+        if (stopped) { socket.destroy(); return; }
+        if (connections.size >= 128) { socket.destroy(); report("forward: too many TCP connections"); return; }
+        const id = crypto.randomUUID();
+        let stream = null;
+        const timer = setTimeout(() => {
+          report("forward: target TCP connection timed out");
+          entry.close();
+        }, 15000);
+        const entry = {
+          close() {
+            clearTimeout(timer);
+            if (stream) stream.close();
+            else { send({ type: "tcp-close", id }); socket.destroy(); connections.delete(id); }
+          },
+          receive(msg) {
+            if (msg.type === "tcp-ready" && !stream) {
+              clearTimeout(timer);
+              stream = bridge(socket, id, send, () => connections.delete(id),
+                (error) => report(`forward ${spec.targetHost}:${spec.targetPort}: ${error.message}`));
+            } else if (stream) stream.receive(msg);
+            else if (msg.type === "tcp-close") {
+              if (msg.error) report(`forward ${spec.targetHost}:${spec.targetPort}: ${msg.error}`);
+              clearTimeout(timer);
+              connections.delete(id);
+              socket.destroy();
+            }
+          },
+        };
+        socket.on("error", (error) => {
+          if (!stream) { report(`forward: ${error.message}`); entry.close(); }
+        });
+        socket.on("close", () => { if (!stream && connections.has(id)) entry.close(); });
+        connections.set(id, entry);
+        send({ type: "tcp-open", id, host: spec.targetHost, port: spec.targetPort });
+      });
+      servers.push(server);
+      await new Promise((resolve, reject) => {
+        const cleanup = () => {
+          server.off("error", failed);
+          server.off("close", ready);
+        };
+        const ready = () => { cleanup(); resolve(); };
+        const failed = (error) => { cleanup(); reject(error); };
+        server.once("error", failed);
+        server.once("close", ready);
+        // Pin localhost as we do on the target; it must never resolve publicly.
+        server.listen({
+          port: spec.localPort,
+          host: spec.bindHost === "localhost" ? "127.0.0.1" : spec.bindHost,
+          signal: listening.signal,
+        }, ready);
+      });
+      if (stopped) return { servers, stop };
+      server.on("error", (error) => { report(`forward: ${error.message}`); stop(); });
+      report(`forwarding ${spec.bindHost}:${spec.localPort} → ${target} ${spec.targetHost}:${spec.targetPort}`);
+    }
+    return { servers, stop };
+  } catch (error) { stop(); throw error; }
 }
 
 function socketRequest(ws, build, types) {
@@ -1218,6 +1324,6 @@ function ago(t, skew = 0) {
 }
 
 module.exports = {
-  cmdCopy, cmdExec, cmdHistory, cmdJobs, cmdLogs, cmdNodes, cmdShell, cmdWait,
+  cmdCopy, cmdExec, cmdForward, cmdHistory, cmdJobs, cmdLogs, cmdNodes, cmdShell, cmdWait,
   lastLines, parseTailSpec, peerSocket, stripAnsi,
 };

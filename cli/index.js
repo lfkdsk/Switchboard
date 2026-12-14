@@ -37,6 +37,7 @@ const pty = require("node-pty");
 const fixPtyPerms = require("./scripts/fix-pty-perms");
 const activity = require("./activity");
 const peer = require("./peer");
+const { createTarget } = require("./lib/tcp-forward");
 const { handleFs } = require("./lib/fs-api");
 const { execDeadline } = require("./lib/exec-deadline");
 let activeFsRequests = 0;
@@ -131,6 +132,9 @@ Reachable machines (signed in; the target must allow peers):
   switchboard exec <node> <cmd…>
                                Run a command over there; its stdout, stderr and
                                exit code come back here.
+  switchboard forward <node> <spec…>
+                               Forward [bindHost:]localPort:[targetHost:]targetPort.
+                               Defaults: 127.0.0.1; targets must be loopback.
   switchboard cp <source> <destination>
                                Copy one file to or from a reachable machine.
   switchboard jobs <node>      List detached jobs kept on that machine.
@@ -309,7 +313,7 @@ function parsePeerArgs(argv, command) {
 }
 
 const rawArgs = process.argv.slice(2);
-const PEER_SUBS = ["nodes", "ls", "exec", "cp", "jobs", "logs", "history", "wait", "shell"];
+const PEER_SUBS = ["nodes", "ls", "exec", "forward", "cp", "jobs", "logs", "history", "wait", "shell"];
 let sub = ["up", "login", "logout", "service", ...PEER_SUBS].includes(rawArgs[0]) ? rawArgs.shift() : null;
 // Old macOS/Windows Apps and generated systemd units launched index.js with no
 // subcommand (or only --token). Their direct-launch signals are deliberately
@@ -430,6 +434,7 @@ function doPeer() {
       "Run `switchboard nodes` to see them.\n");
     process.exit(1);
   }
+  if (sub === "forward") return run(peer.cmdForward(ctx, { target: args.target, specs: args.rest }));
   if (sub === "shell") {
     // An explicit session id is a positional, not a flag value: `--attach <sid>`
     // sitting before the machine name would be ambiguous about which is which.
@@ -1462,6 +1467,7 @@ function cancelSessionCleanup(sid) {
 
 let stopping = false;
 async function stopDaemon(code) {
+  tcpTarget.closeAll();
   if (stopping) return;
   stopping = true;
   for (const accountId of accountExpiryTimers.keys()) clearAccountExpiryTimer(accountId);
@@ -1544,18 +1550,19 @@ const PONG_TIMEOUT_MS = 5 * STATS_INTERVAL_MS;
 // A TCP connection that opens but never completes the upgrade would otherwise
 // sit in CONNECTING with no deadline of its own.
 const HANDSHAKE_TIMEOUT_MS = 15000;
+const tcpTarget = createTarget((msg) => sendCtl(msg), { allowed: () => PEER });
 const activeDownloads = new Map(); // id -> fs.ReadStream
 const activeUploads = new Map(); // id -> { stream, finalPath }
 let jobStore = null;
 let sessionLog = null;
 const PROTOCOL_FEATURES = [
-  "fs-v1", "exec-timeout-v1",
+  "fs-v1", "exec-timeout-v1", "tcp-v1",
   "cp-sha256-v1", "exec-options-v1", "jobs-v1", "history-v1", "session-replay-v1", "pty-holder-v1",
   ACCOUNT_SESSIONS_FEATURE,
 ];
 
 const FINAL_REQUEST_MESSAGES = new Set([
-  "fs-result",
+  "fs-result", "tcp-close",
   "capabilities", "dl-end", "dl-error", "ul-done", "ul-error", "exec-exit", "exec-job",
   "job-list", "job-chunk", "job-status", "job-error", "sess-list", "sess-chunk", "sess-error",
 ]);
@@ -1619,6 +1626,7 @@ function adoptLegacyOwnership(ownerAccountId) {
 function endClientRequests(principal) {
   for (const [id, route] of requestRoutes) {
     if (!sameClient(route, principal)) continue;
+    tcpTarget.close(id);
     activeDownloads.get(id)?.destroy();
     activeDownloads.delete(id);
     const upload = activeUploads.get(id);
@@ -1781,11 +1789,12 @@ function handleBrowserControl(principal, msg) {
   if (!rememberPrincipalAccessExpiry(principal)) return;
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
   const initialRequest = new Set([
-    "fs",
+    "fs", "tcp-open",
     "capabilities", "exec", "dl-open", "job-list", "job-read", "job-get",
     "sess-list", "sess-read", "ul-open",
   ]);
   const continuation = new Set([
+    "tcp-data", "tcp-ack", "tcp-end", "tcp-close",
     "exec-stdin", "exec-stdin-end", "dl-cancel", "ul-chunk", "ul-end",
   ]);
   if (initialRequest.has(msg.type) && !beginRequest(principal, msg.id)) return;
@@ -1842,6 +1851,14 @@ function handleBrowserControl(principal, msg) {
       }).finally(() => { activeFsRequests--; });
       break;
     }
+    case "tcp-open":
+    case "tcp-data":
+    case "tcp-ack":
+    case "tcp-end":
+    case "tcp-close":
+      tcpTarget.receive(msg);
+      if (msg.type === "tcp-close") requestRoutes.delete(String(msg.id));
+      break;
     case "exec": startExec(msg, principal); break;
     case "exec-stdin": execStdin(msg.id, msg.data); break;
     case "exec-stdin-end": execStdinEnd(msg.id, msg.sha256); break;
@@ -1955,6 +1972,7 @@ function connect() {
         else scheduleSessionCleanup(storageId);
       }
       if (!msg.online) {
+        tcpTarget.closeAll();
         for (const [id, running] of activeExecs) if (!running.detached) killExec(id, "SIGTERM");
       }
       return;
@@ -1975,6 +1993,7 @@ function connect() {
     }
     if (stopping) return;
     // Sessions are kept across reconnects; their onData handlers check ws state.
+    tcpTarget.closeAll();
     for (const stream of activeDownloads.values()) stream.destroy();
     activeDownloads.clear();
     for (const up of activeUploads.values()) up.stream.destroy();

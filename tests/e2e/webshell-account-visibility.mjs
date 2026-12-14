@@ -328,7 +328,7 @@ function browserExecutable() {
 
 function startDaemon(name, origin) {
   return start(name, process.execPath, [
-    path.join(root, "cli", "index.js"), "--server", origin, "--force",
+    path.join(root, "cli", "index.js"), "up", "--server", origin, "--force",
   ], {
     cwd: path.join(root, "cli"),
     env: {

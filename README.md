@@ -265,6 +265,37 @@ distribute. Both ends still dial out, which means it
 works to a machine you *couldn't* ssh to: behind NAT, on hotel wifi, on a
 corporate network with no inbound anything.
 
+### TCP port forwarding
+
+Expose a service that listens only on a remote machine's loopback interface:
+
+```bash
+switchboard forward n251 3425:3425
+switchboard forward n251 127.0.0.1:13425:localhost:3425 8080:8080
+switchboard forward n251 '[::1]:13425:[::1]:3425'
+```
+
+Each spec is `[bindHost:]localPort:[targetHost:]targetPort`. Both hosts default
+to `127.0.0.1`; bracket IPv6 addresses. Local ports must be 1–65535. A public
+bind must be explicit (for example `0.0.0.0:3425:3425`) and prints a warning:
+anyone who can reach that listener can use the forwarded service. The target
+host must be exactly `127.0.0.1`, `::1`, or `localhost` (`localhost` is pinned to
+`127.0.0.1`, without DNS lookup).
+
+The command prints `forwarding 127.0.0.1:3425 → n251 127.0.0.1:3425` and stays
+in the foreground. Ctrl-C closes all listeners and connections. It uses the
+same account/grant authorization as `exec`; `--no-peer` on the target refuses
+forwarding. The target needs CLI **1.5.0 or newer** (`tcp-v1`); it opens sockets
+directly with Node, with no `nc` dependency or relay deployment required.
+
+Each connection has a separate request ID. Binary bytes are base64-encoded in
+`tcp-data` control messages, with at most one 64 KiB block awaiting a write ACK
+in each direction. This bounds buffering across the relay and supports HTTP,
+SSE, concurrent connections, and TCP half-close. Up to 128 connections are
+accepted per forward command / target daemon; failed target connections close
+locally with a reason on stderr. Connections are not resumed after a relay
+or daemon disconnect.
+
 ### For the agent on the other end
 
 `exec` exists because an agent is already living on these machines. Claude Code
@@ -509,6 +540,7 @@ switchboard service install  Linux: run in the background via systemd, starting
 
 switchboard nodes            List every owned or shared machine you can reach.
                              (Alias: ls.)
+switchboard forward <node> <spec…>       # TCP forwarding; default bind/target 127.0.0.1
 switchboard exec <node> <cmd…>
                              Run a command on a reachable peer machine; its
                              stdout, stderr and exit code come back here.
