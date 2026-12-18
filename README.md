@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <a href="https://lfkdsk.github.io/Switchboard/"><strong>Project page &amp; downloads</strong></a>
+  <a href="https://switchboard.lfkdsk.org/"><strong>Project page &amp; downloads</strong></a>
   &nbsp;·&nbsp;
   <a href="https://shell.lfkdsk.org">Dashboard</a>
   &nbsp;·&nbsp;

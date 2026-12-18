@@ -1,6 +1,6 @@
 # The landing page
 
-The project page at **https://lfkdsk.github.io/Switchboard/** — what Switchboard
+The project page at **https://switchboard.lfkdsk.org/** — what Switchboard
 is, and where to download it. Static HTML: no build step, no framework, no
 runtime dependency on anything outside this directory.
 
