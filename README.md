@@ -512,7 +512,8 @@ The Worker exposes a scoped Streamable HTTP MCP server at `/mcp`, with OAuth
 dashboard revocation. Claude.ai and ChatGPT can connect through OAuth; clients
 without OAuth can use a shown-once dashboard token. See the bilingual
 [remote MCP guide](docs/mcp.md) for exact connector callbacks and the security
-model.
+model. For Meta Muse, see the experimental [read-only connector guide](docs/muse.md)
+and [OpenAPI specification](docs/muse.openapi.yaml).
 
 ### Local development
 
