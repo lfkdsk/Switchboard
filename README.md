@@ -5,7 +5,7 @@
 <h1 align="center">Switchboard</h1>
 
 <p align="center">
-  <strong>A shell on any of your machines — right in your browser. No SSH config, no inbound ports, no VPN.</strong>
+  <strong>Reach your machines from a browser, the CLI, or an AI assistant. No SSH config, no inbound ports, no VPN.</strong>
 </p>
 
 <p align="center">
@@ -33,9 +33,14 @@ stats — even when that machine sits behind NAT or a corporate firewall. Both t
 machine **and** the browser dial *out* to a Cloudflare relay, so there's nothing
 to port-forward and nothing to expose.
 
-> Think of an old telephone switchboard: every connection is a **circuit**, and
-> the operator — a Cloudflare Worker plus a Durable Object — patches your
-> machine's line straight through to your browser's.
+| I want to… | Start here |
+| --- | --- |
+| Open a browser terminal or transfer files | [Quick start](#try-it-in-30-seconds) |
+| Give a teammate access to one host | [Share by GitHub account](#share-a-machine-with-another-account) |
+| Connect Claude, ChatGPT, Pioneer or Muse | [AI connectors](#ai-connectors) |
+| Run a command, copy files or attach to a shell from another machine | [Peer CLI](#machines-can-reach-each-other) · [TCP forwarding](#tcp-port-forwarding) |
+| Review calls, shell output or background jobs | [Activity and history](#activity-and-history) |
+| Build an integration or run my own relay | [HTTP API](docs/app-api.md) · [Self-hosting](#self-host-your-own-relay) |
 
 ---
 
@@ -67,6 +72,51 @@ quick remote help. No sign-in required; the token *is* the key (see
 </p>
 
 ---
+
+<a id="remote-mcp-connectors"></a>
+
+## AI connectors
+
+Run `npx @switch-board/cli login` on the target machine and keep the daemon
+running with peer access enabled. The hosted relay is ready to use.
+For a self-hosted relay, substitute your own origin in the URLs below.
+
+| Client | Connection | Setup |
+| --- | --- | --- |
+| Claude web, Desktop or Cowork | Remote MCP via OAuth with automatic registration | [Claude setup](docs/mcp.md#claude) |
+| Claude Code | Remote MCP over HTTP | [CLI command](docs/mcp.md#claude-code) |
+| ChatGPT | Remote MCP via OAuth | [Custom server](docs/mcp.md#chatgpt) · [Plugin packages](integrations/chatgpt-plugin/README.md) |
+| Doubao Pioneer | Remote MCP with a scoped Bearer token | [Custom headers](docs/mcp.md#pioneer) |
+| Meta Muse (experimental) | Read-only HTTP API with a scoped Bearer token | [Custom Connector](docs/muse.md) · [OpenAPI](docs/muse.openapi.yaml) |
+
+**First connection.** Add `https://shell.lfkdsk.org/mcp` in your MCP client.
+For OAuth, sign in and check the callback host. For manual setup, use
+**Authorized applications → Create token for a connector** in the dashboard.
+Keep the token in the client's credential store. A URL from `switchboard up`
+grants a full shell and must never be used as a connector credential.
+
+Select one machine and keep only `nodes:read` for the first test. Ask the
+assistant to **list my Switchboard machines and show which are online**.
+Compare the result with the dashboard. To add file access later, authorize
+again with `fs:read` and revoke the old grant. [Troubleshooting](docs/mcp.md#troubleshooting)
+
+**Before granting more access.** File tools can reach all configured roots.
+The default root is the daemon user's home. Set
+`SWITCHBOARD_FS_ROOTS` on the host to narrow access. Grant `fs:write` only
+for file changes. The separate `exec` permission runs commands as the daemon
+user and can reach files outside those roots. [Permissions and limits](docs/app-api.md#api)
+
+## Activity and history
+
+| Question | Where to look |
+| --- | --- |
+| Has a device checked in recently? | The dashboard's online indicator comes from automatic heartbeats. A machine can stay online while nobody is using it. |
+| What did a connector do? | Expand **Recent application operations** in the dashboard. Open a row for its summary and duration. [How to interpret results](docs/app-api.md#dashboard-and-audit) |
+| What happened in a terminal? | Run `switchboard history <node>` to list [recorded sessions](#terminal-history) on the target. |
+| How did a detached command finish? | Run `switchboard jobs <node>` and inspect the [background job](#background-jobs) on that machine. |
+
+Use **Authorized applications → Revoke** to block future calls. A command
+that already passed authorization may keep running.
 
 ## What you get
 
@@ -321,6 +371,8 @@ switchboard exec build-box --login which xcodebuild
 switchboard exec build-box --shell /bin/bash 'rm -f dir/*.png && echo done'
 ```
 
+### Background jobs
+
 For work that must survive the calling machine disconnecting, detach it. The job
 record and combined stdout/stderr live on the target machine, under its
 per-daemon `~/.switchboard/jobs/` subdirectory, rather than on the caller:
@@ -343,6 +395,8 @@ can list, read, inspect, and terminate only their own account's jobs. The machin
 owner can supervise and terminate every job. Older unowned records are migrated
 to the machine owner and are never exposed to a visitor.
 
+### Copy files
+
 `cp` currently transfers one regular file. Downloads reuse the dashboard's
 streaming download protocol; uploads stream the local file to a target-side
 stdin sink (`cat` on POSIX) through exec. Both directions verify SHA-256 before replacing the
@@ -355,9 +409,13 @@ switchboard cp build-box:~/artifacts/app.zip ./app.zip
 switchboard cp ./config.json build-box:'~/app/config.json'
 ```
 
+### Attach to a shell
+
 `shell` is the browser terminal in your terminal, on the same sessions: **Ctrl-]**
 detaches and leaves the shell running (it's still a tab in the dashboard), and
 `switchboard shell <node> --attach` picks the newest one back up.
+
+### Terminal history
 
 Shell output is recorded on the target by default, including output produced while
 the relay is disconnected. List transcripts, then read one by its session id:
@@ -504,16 +562,6 @@ To serve it on your own domain, add a route in `wrangler.jsonc`:
 > author's shared auth broker (`auth.lfkdsk.org`) and OAuth app. A fresh deploy
 > works great in **token mode** out of the box; to get the account dashboard on
 > your own domain, point `src/auth.js` at your own GitHub OAuth app and callback.
-
-### Remote MCP connectors
-
-The Worker exposes a scoped Streamable HTTP MCP server at `/mcp`, with OAuth
-2.1 discovery, DCR, PKCE, refresh rotation, machine selection, audit, and
-dashboard revocation. Claude.ai and ChatGPT can connect through OAuth; clients
-without OAuth can use a shown-once dashboard token. See the bilingual
-[remote MCP guide](docs/mcp.md) for exact connector callbacks and the security
-model. For Meta Muse, see the experimental [read-only connector guide](docs/muse.md)
-and [OpenAPI specification](docs/muse.openapi.yaml).
 
 ### Local development
 
@@ -672,7 +720,10 @@ and never include command-line arguments (those routinely carry secrets).
 | `schema.sql` | D1 schema |
 | `migrations/` | Incremental D1 changes, for databases that predate a column |
 | `deploy-migrations/` | Wrangler-tracked production D1 migrations applied by CI |
-| `docs/mcp.md` | Claude.ai, ChatGPT and Pioneer remote MCP setup and security model |
+| `docs/mcp.md` | Remote MCP setup, permissions and troubleshooting |
+| `docs/app-api.md` | HTTP API, credentials and audit records |
+| `docs/muse.md`, `docs/muse.openapi.yaml` | Experimental read-only Muse connector |
+| `integrations/chatgpt-plugin/` | ChatGPT plugin manifests, skill and packaging |
 | `wrangler.jsonc` | Cloudflare config (DO binding, D1, routes, static assets) |
 | `cli/` | `@switch-board/cli` — the host daemon |
 | `cli/activity.js` | Host activity: shell processes, top-by-cpu, Claude Code sessions |

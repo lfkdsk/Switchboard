@@ -1,10 +1,34 @@
 # Switchboard application API
 
-This adds a separate, revocable client credential for third-party applications. It
-cannot register a daemon, authenticate `/ws`, call the agent `/api/nodes`, or
-manage machine shares. Existing agent credentials and CLI login are unchanged.
+Use `https://shell.lfkdsk.org/api/v1` for the hosted HTTP API. Choose one
+authorization method before making a request.
+
+| Client | Credential |
+| --- | --- |
+| Remote MCP client | Use [OAuth discovery and registration](mcp.md) at `/mcp`. |
+| Private script or HTTP connector | In the dashboard, open **Authorized applications → Create token for a connector**. Select one machine and only `nodes:read`. Save the token immediately in a secret store. It expires after 30 days. |
+| Existing application with an allowlisted callback | Follow the [application login flow](#authorization) below. |
+
+A scoped credential cannot register a daemon, open a terminal socket or
+manage machine shares. Keep the CLI's account credential private.
+
+### Test a manual token
+
+Supply `SWITCHBOARD_TOKEN` through your secret manager. Run this in a shell
+with tracing disabled. The header is read from standard input.
+
+```sh
+printf 'Authorization: Bearer %s\n' "${SWITCHBOARD_TOKEN:?Set SWITCHBOARD_TOKEN first}" |
+  curl --silent --show-error --fail-with-body --header @- https://shell.lfkdsk.org/api/v1/nodes
+```
+
+Expect a JSON object with a `nodes` array. Copy the returned `id` into the
+route for a file operation. Add `fs:read` through a new grant before testing
+that operation. See [troubleshooting](mcp.md#troubleshooting) for an empty list.
 
 ## Authorization
+
+The following steps apply to the legacy `/app/*` flow only.
 
 1. The application server creates cryptographically random `state` and `verifier`
    (at least 24 characters; recommend 32 random bytes encoded as hex). Keep the
@@ -102,19 +126,33 @@ requires `exec-timeout-v1`; both require `account-sessions-v1`.
 
 ## Dashboard and audit
 
-The dashboard shows authorized applications with expiry, scopes and Revoke, plus
-the latest 100 operations. Use Refresh to reload these sections. The supporting
-session-only endpoints are `GET /api/apps`, `GET /api/apps/audit`, and same-origin
-`POST /api/apps/revoke {"id":"…"}`. A client token cannot use these endpoints.
+Open **Authorized applications** to inspect scopes and expiry or revoke a
+grant. Expand **Recent application operations** to see up to 100 entries for
+your account, newest first. Refresh the dashboard to load new entries.
 
-Each `/api/v1/` request records timestamp, authenticated account/application (null
-for failed authentication), machine, operation, a maximum 256-character
-path/command summary, result, and elapsed milliseconds. File bodies and command
-output are not logged. Command summaries may contain sensitive arguments; audit
-is visible only to the calling account. The server records authentication failures
-but does not show anonymous failures in a user's dashboard.
+| Signal | How to interpret it |
+| --- | --- |
+| One audit row | An HTTP API attempt or an MCP tool operation. MCP forwards accepted calls to the same HTTP handler, so count each row once. Rejected tools can appear as `mcp:<name>`. |
+| `ok` for `exec` | The API returned a command result. Check `timed_out` and `exit_code` in the client response to determine whether the command succeeded. Check `truncated` before relying on the output. |
+| No rows | The account has no visible application operations. Browser terminals, peer CLI sessions, daemon heartbeats and MCP discovery are outside this log. |
+| Recent heartbeat | A daemon checked in. Heartbeat timestamps alone cannot measure time spent in a terminal. |
 
-## Migrations and release steps (not executed by this task)
+For example, asking an assistant to find a machine and read a file can
+produce two rows, `/api/v1/nodes` and `fs/read`. One conversation can include many operations. See [terminal history](../README.md#terminal-history) for
+shell transcripts on the machine.
+
+The audit stores timestamp, account, application, machine, operation, result,
+duration and up to 256 characters of the path or command. Command arguments
+can contain secrets. Keep secrets out of command text. File bodies and command
+output are omitted. HTTP authentication failures without an account are
+excluded from the dashboard.
+
+Dashboard endpoints require a signed-in session. Use `GET /api/apps` and
+`GET /api/apps/audit` for grants and operations. The dashboard sends a
+same-origin `POST /api/apps/revoke` with the grant's `id` and `kind`
+(`app` or `oauth`).
+
+## Migrations and release steps
 
 1. Review and merge the change using the repository release process. For local
    validation use `npm ci`, `npm ci --prefix cli`, and `npm test` (Node 22).
@@ -127,7 +165,6 @@ but does not show anonymous failures in a user's dashboard.
 3. Existing production CI applies `deploy-migrations/` before publishing the
    Worker. An operator-approved release must apply this migration first, then
    publish the Worker/assets with `APP_RETURN_TO_ALLOWLIST` set appropriately.
-   This task does not run deployment commands or modify a remote database.
 4. Distribute the updated CLI and restart participating daemons; choose the host
    filesystem roots and keep peer enabled. Deploying only the Worker returns
    `node_outdated` for operations on old CLIs. Existing CLI/terminal clients remain

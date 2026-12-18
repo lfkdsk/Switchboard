@@ -15,11 +15,15 @@ metadata and routing headers) and the initialization-based `2025-11-25`,
 
 ## 中文快速配置
 
-### Claude.ai 自定义连接器
+先在目标机器执行 `npx @switch-board/cli login`，保持 daemon 运行并允许 peer 访问。以下示例使用托管服务。自建部署请替换域名。Meta Muse 的实验性方案走 [HTTP API](muse.md)。
 
-1. 在 Claude 的 **Customize → Connectors → Add custom connector** 中填入
+<a id="claudeai-自定义连接器"></a>
+
+### Claude
+
+1. 在 Claude 网页版、Desktop 或 Cowork 打开 **Customize → Connectors → Add → Custom → Web**，填入
    `https://shell.lfkdsk.org/mcp`。
-2. 选择 OAuth 和 **Automatic registration (DCR)**。Switchboard 会自动被发现、
+2. 选择 OAuth 和 **Register automatically (DCR)**。Switchboard 会自动被发现、
    动态注册并打开 GitHub 登录/授权页。
 3. 核对授权页上的连接器名称和回调域名；`nodes:read`、`fs:read` 默认勾选，
    `fs:write`、`exec` 必须手工勾选。再选择允许访问的机器。
@@ -33,7 +37,22 @@ https://claude.ai/api/mcp/auth_callback
 Switchboard 的 DCR 接口接受这个 HTTPS URI。Claude Code 使用
 `http://localhost:<port>/callback` 一类 loopback URI，也在允许范围内。
 
-### ChatGPT 自定义连接器
+### Claude Code
+
+在项目目录执行以下命令，然后在 Claude Code 里输入 `/mcp`，选择 Switchboard 完成授权。
+
+```sh
+claude mcp add --transport http switchboard https://shell.lfkdsk.org/mcp
+```
+
+首次测试只选一台机器，保留 `nodes:read`，取消 `fs:read`。请 Claude 调用
+`list_machines`，核对返回的名称和在线状态。需要文件读取时再重新授权。
+
+<a id="chatgpt-自定义连接器"></a>
+
+### ChatGPT
+
+也可以使用仓库里的 [ChatGPT 插件包](../integrations/chatgpt-plugin/README.md)。
 
 1. 在 ChatGPT 的 connector/developer 设置中添加 MCP server URL
    `https://shell.lfkdsk.org/mcp`，选择 OAuth 自动发现/注册。
@@ -52,7 +71,9 @@ https://chatgpt.com/connector_platform_oauth_redirect
 同时 DCR 对任意合法 HTTPS callback 做精确登记，因此两种 URI 都能安全处理，
 不会使用通配符匹配。
 
-### 豆包 Pioneer（先锋版）
+<a id="豆包-pioneer先锋版"></a>
+
+### Pioneer
 
 截至 2026-12-07，Pioneer 当前 Web 前端能配置 **Streamable HTTP**、
 **Custom Headers** 和 **JWT Auth**，但没有发现 OAuth/DCR 流程；该结论来自当前
@@ -101,6 +122,20 @@ https://chatgpt.com/connector_platform_oauth_redirect
   用户核对。Redirect URI 使用逐字精确匹配；DCR 只接受 HTTPS，开发工具例外允许
   `http://localhost` 和 `http://127.0.0.1`（任意端口）。注册按来源限流。
 
+## Troubleshooting
+
+| 现象 / Symptom | 检查步骤 |
+| --- | --- |
+| 浏览器打开地址返回 405 | 浏览器发出 GET。请用 MCP 客户端向 `/mcp` 发送 POST。 |
+| 401 或授权过期 | 重新完成 OAuth 授权，或在客户端的凭证存储中替换已过期的手工 token。 |
+| 机器列表为空 / Empty list | 检查 GitHub 账号、已选机器、共享有效期和主机的 peer 设置。新增的机器需要重新授权。 |
+| 工具缺失或 403 | 对照[权限表](#权限安全与撤销)检查 scope。遇到 `peer_denied` 或 `node_forbidden` 时检查主机设置和机器授权。 |
+| `node_offline` / `node_outdated` | 离线时启动目标 daemon。版本过旧时更新目标机上的 CLI 并重启 daemon。 |
+| `path_forbidden` | 使用主机允许的根目录内的路径。相对路径从第一个根目录开始解析。 |
+
+在 Dashboard 展开 **Recent application operations** 查看最近 100 条应用操作。
+[审计说明](app-api.md#dashboard-and-audit)介绍了哪些请求会被记录，以及如何判断命令是否成功。
+
 ## 协议与端点
 
 | Endpoint | Purpose |
@@ -129,6 +164,7 @@ expire after five minutes and are consumed atomically.
 - **Claude.ai:** add `https://shell.lfkdsk.org/mcp`, choose OAuth with automatic
   registration, then approve scopes and machines. Hosted Claude's documented
   callback is `https://claude.ai/api/mcp/auth_callback`.
+- **Claude Code:** run the [setup command](#claude-code), then open `/mcp` to authenticate.
 - **ChatGPT:** add the same MCP URL and use OAuth discovery/DCR. Switchboard
   supports RFC 9207 issuer identification, so the documented stable callback is
   `https://chatgpt.com/connector_platform_oauth_redirect`. ChatGPT's management
@@ -142,7 +178,9 @@ expire after five minutes and are consumed atomically.
 
 ## Sources checked
 
-Checked on 2026-12-07:
+Claude setup checked on 2026-12-19. Other references checked on 2026-12-07.
+
+- [Claude Code: connect to MCP servers](https://code.claude.com/docs/en/mcp)
 
 - [Anthropic: Build an MCP server for Claude](https://claude.com/docs/connectors/building/index)
 - [Claude Help: custom connectors using remote MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp)
