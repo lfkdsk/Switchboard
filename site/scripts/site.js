@@ -7,6 +7,19 @@
   'use strict';
 
   var REPO = 'lfkdsk/Switchboard';
+  // Static examples only. Switching views never contacts a host.
+  var controls = document.querySelector('.demo-controls');
+  var examples = controls.querySelectorAll('button');
+  examples.forEach(function (button) {
+    button.addEventListener('click', function () {
+      examples.forEach(function (item) {
+        item.setAttribute('aria-pressed', String(item === button));
+        document.getElementById(item.getAttribute('aria-controls')).hidden = item !== button;
+      });
+    });
+  });
+  controls.hidden = false;
+
   var PKG = '@switch-board/cli';
   var root = document.documentElement;
 
@@ -14,13 +27,13 @@
 
   var META = {
     en: {
-      title: 'Switchboard — a shell on any of your machines',
-      desc: 'Run one command on a machine and it shows up in your browser dashboard as a real interactive terminal — even behind NAT. No SSH config, no inbound ports, no VPN.',
+      title: 'Switchboard — Connect your machines to each other, to you, and to your AI',
+      desc: 'Open a browser shell, run jobs across machines, or give an AI assistant scoped access through MCP. No inbound ports or VPN required.',
       lang: 'Switch to Chinese'
     },
     zh: {
-      title: 'Switchboard —— 任意一台机器的终端，就在浏览器里',
-      desc: '在一台机器上跑一条命令，它就出现在你的浏览器面板里，点开就是一个真正的交互式终端 —— 哪怕它在 NAT 后面。不配 SSH，不开入站端口，不用 VPN。',
+      title: 'Switchboard — 让你的机器彼此连接，也连接你和你的 AI',
+      desc: '从浏览器打开终端，在机器之间传文件、跑任务，或通过 MCP 授权 AI 访问指定机器。无需开放入站端口或配置 VPN。',
       lang: 'Switch to English'
     }
   };

@@ -24,6 +24,15 @@ site/
 └── preview.sh                        local preview, staged like CI does it
 ```
 
+## Workflows
+
+The homepage and [project README](../README.md) follow the same three paths:
+browser access, peer CLI and scoped AI connections. The hero uses static
+examples. Its buttons only switch the visible panel. Keep the examples free
+of real account details and keep the MCP copy button in sync with the
+[connector guide](../docs/mcp.md). The login command and the MCP server URL
+serve different clients.
+
 ## Bilingual
 
 Every translated run ships as a sibling pair, and CSS hides the inactive one:

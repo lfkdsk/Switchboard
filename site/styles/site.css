@@ -233,7 +233,7 @@ html[data-theme="light"] .theme-light { display: none; }
   .brand { font-size: 18px; }
   .brand img { width: 24px; height: 24px; }
   .hero, .showcase, .features, .connect, .how, .start, .download,
-  .site-footer, .strip-inner, .quote-section { padding-inline: var(--ink-space-4); }
+  .site-footer, .strip-inner { padding-inline: var(--ink-space-4); }
 }
 
 /* ============================================================
@@ -250,15 +250,15 @@ html[data-theme="light"] .theme-light { display: none; }
 
 .hero h1 {
   font-family: var(--ink-font-serif);
-  font-size: clamp(44px, 6.6vw, 92px);
+  font-size: clamp(40px, 5vw, 68px);
   font-weight: 300;
-  line-height: 0.96;
+  line-height: 1.04;
   letter-spacing: -0.035em;
   margin: var(--ink-space-4) 0 var(--ink-space-5);
   text-wrap: balance;
 }
 .hero h1 em { font-style: italic; font-weight: 400; color: var(--ink-accent); }
-html[data-lang="zh"] .hero h1 { font-size: clamp(36px, 5.2vw, 68px); line-height: 1.12; }
+html[data-lang="zh"] .hero h1 { font-size: clamp(27px, 4.1vw, 55px); line-height: 1.12; }
 
 .hero-lead {
   font-family: var(--ink-font-serif);
@@ -272,15 +272,37 @@ html[data-lang="zh"] .hero h1 { font-size: clamp(36px, 5.2vw, 68px); line-height
 .hero-cta { display: flex; flex-wrap: wrap; gap: var(--ink-space-3); }
 .hero-cta .ink-btn { text-decoration: none; }
 
-.hero-meta { margin: var(--ink-space-5) 0 0; color: var(--ink-fg-faint); }
+.hero-meta { letter-spacing: .04em; margin: var(--ink-space-5) 0 0; color: var(--ink-fg-faint); }
 
 .hero-art { display: flex; flex-direction: column; gap: var(--ink-space-3); }
 .hero-art .ink-terminal { box-shadow: var(--ink-shadow-lg); }
 .hero-art .ink-terminal__body {
-  white-space: pre;
-  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 16em;
   font-size: var(--ink-text-sm);
   tab-size: 2;
+}
+.demo-controls:not([hidden]) {
+  display: flex;
+  border-bottom: 1px solid var(--ink-line);
+}
+.demo-controls button {
+  flex: 1;
+  background: transparent;
+  color: var(--ink-fg-muted);
+  font: inherit;
+  border: none;
+  border-bottom: 2px solid transparent;
+  min-height: 44px;
+  cursor: pointer;
+}
+.demo-controls button:hover { color: var(--ink-fg); }
+.demo-controls button:focus-visible { outline: 2px solid var(--ink-accent); outline-offset: -4px; }
+.demo-controls button[aria-pressed="true"] {
+  color: var(--ink-accent);
+  border-color: currentColor;
+  background: #201815;
 }
 .hero-art-note { margin: 0; padding-left: 2px; }
 .hero-art-note em { color: var(--ink-accent); }
@@ -393,6 +415,9 @@ html[data-lang="zh"] .shot figcaption { font-style: normal; }
   gap: var(--ink-space-6) var(--ink-space-6);
 }
 .feat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
   border-top: 1px solid var(--ink-line);
   padding-top: var(--ink-space-4);
 }
@@ -419,8 +444,23 @@ html[data-lang="zh"] .shot figcaption { font-style: normal; }
   margin: 0;
 }
 
-@media (max-width: 1000px) { .feat-grid { grid-template-columns: repeat(2, 1fr); } }
-@media (max-width: 680px)  { .feat-grid { grid-template-columns: 1fr; } }
+.feat > code {
+  font: 12px/1.6 var(--ink-font-mono);
+  overflow-wrap: anywhere;
+  color: var(--ink-fg);
+  margin-top: auto;
+  padding-top: var(--ink-space-4);
+}
+.feat > a { margin-top: var(--ink-space-4); align-self: flex-start; }
+#ai .feat p { flex: 1; }
+#ai .step-cmd { margin-top: var(--ink-space-4); }
+
+@media (max-width: 940px) {
+  .hero h1 { font-size: clamp(38px, 7.8vw, 62px); }
+  html[data-lang="zh"] .hero h1 { font-size: clamp(26px, 8.4vw, 56px); }
+}
+
+@media (max-width: 800px)  { .feat-grid { grid-template-columns: 1fr; } }
 
 /* ============================================================
    CONNECT — comparison table
@@ -463,35 +503,6 @@ html[data-lang="zh"] .shot figcaption { font-style: normal; }
 }
 .compare .yes { color: var(--ink-success); }
 .compare .no  { color: var(--ink-fg-faint); }
-
-/* ============================================================
-   QUOTE
-   ============================================================ */
-
-.quote-section {
-  max-width: 900px; margin: 0 auto;
-  padding: var(--ink-space-9) var(--ink-space-5);
-  text-align: center;
-}
-.quote-section blockquote {
-  font-family: var(--ink-font-serif);
-  font-size: clamp(24px, 3.4vw, 40px);
-  font-style: italic;
-  font-weight: 300;
-  line-height: 1.28;
-  margin: 0 0 var(--ink-space-5);
-  text-wrap: balance;
-}
-.quote-section blockquote em { color: var(--ink-accent); }
-/* “ (U+201C) rather than ❝ — it lives in the Fraunces subset the page
-   already loads, so it is set in the same voice as the quote itself. */
-.quote-section blockquote::before {
-  content: "\201C"; display: block;
-  color: var(--ink-accent);
-  font-size: 88px; line-height: 0.6; height: 52px;
-  margin-bottom: var(--ink-space-3);
-}
-.quote-cite { color: var(--ink-fg-subtle); }
 
 /* ============================================================
    HOW IT WORKS
@@ -638,8 +649,8 @@ html[data-lang="zh"] .wire-box span { font-style: normal; }
   font-size: var(--ink-text-sm);
   color: var(--ink-fg);
   flex: 1; min-width: 0;
-  overflow-x: auto;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .step-cmd .ink-btn { text-decoration: none; }
 @media (max-width: 760px) { .steps { grid-template-columns: 1fr; } }

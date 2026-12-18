@@ -5,7 +5,7 @@
 <h1 align="center">Switchboard</h1>
 
 <p align="center">
-  <strong>Reach your machines from a browser, the CLI, or an AI assistant. No SSH config, no inbound ports, no VPN.</strong>
+  <strong>Connect your machines to each other, to you, and to your AI.</strong>
 </p>
 
 <p align="center">
@@ -22,27 +22,18 @@
   <a href="https://github.com/lfkdsk/Switchboard/releases">Releases</a>
 </p>
 
-<p align="center">
-  <img src="docs/terminal.png" alt="A Switchboard browser terminal: tabbed multi-shell with a live header showing RTT, CPU, memory, and IP" width="880">
-  <br><sub><em>A real shell in the browser — tabbed multi-shell, live RTT / CPU / memory, drag-and-drop file transfer.</em></sub>
-</p>
+Switchboard connects machines behind NAT through a Cloudflare relay. Run
+one daemon on each host. From there, choose how you want to reach it.
 
-Run one command on a machine and it shows up in your browser dashboard. Click it
-and you get a real interactive terminal — tabs, file transfer, live host
-stats — even when that machine sits behind NAT or a corporate firewall. Both the
-machine **and** the browser dial *out* to a Cloudflare relay, so there's nothing
-to port-forward and nothing to expose.
+| From | Try it | Guide |
+| --- | --- | --- |
+| **Your browser** | Open a shell on your home server, drop in a file, then reconnect from another device. | [Browser and sharing](#browser-and-sharing) |
+| **Another machine** | Run tests on a build box, bring back the artifact or forward a development port. | [Peer CLI](#machines-can-reach-each-other) |
+| **Your AI assistant** | Let Claude or ChatGPT list selected machines, then grant access to project files if needed. | [AI connectors](#ai-connectors) |
 
-| I want to… | Start here |
-| --- | --- |
-| Open a browser terminal or transfer files | [Quick start](#try-it-in-30-seconds) |
-| Give a teammate access to one host | [Share by GitHub account](#share-a-machine-with-another-account) |
-| Connect Claude, ChatGPT, Pioneer or Muse | [AI connectors](#ai-connectors) |
-| Run a command, copy files or attach to a shell from another machine | [Peer CLI](#machines-can-reach-each-other) · [TCP forwarding](#tcp-port-forwarding) |
-| Review calls, shell output or background jobs | [Activity and history](#activity-and-history) |
-| Build an integration or run my own relay | [HTTP API](docs/app-api.md) · [Self-hosting](#self-host-your-own-relay) |
-
----
+[Quick start](#try-it-in-30-seconds) · [Activity and history](#activity-and-history) ·
+[CLI reference](#cli-reference) · [HTTP API](docs/app-api.md) ·
+[Self-hosting](#self-host-your-own-relay) · [Security](#security)
 
 ## Try it in 30 seconds
 
@@ -56,7 +47,30 @@ It opens your browser, signs you in with GitHub, and exposes this machine's shel
 under your account in one step. The dashboard URL it prints lists your machine —
 click **Open shell** and you're in.
 
-Just want to hand someone temporary access instead?
+For automatic startup, see [background services](#keep-machines-connected).
+Leave the daemon running. You can now [open a terminal](#browser-and-sharing),
+[connect a second machine](#machines-can-reach-each-other) or
+[authorize an assistant](#ai-connectors). No inbound ports or VPN required.
+
+<a id="what-you-get"></a>
+
+## Browser and sharing
+
+<p align="center">
+  <img src="docs/terminal.png" alt="A Switchboard browser terminal: tabbed multi-shell with a live header showing RTT, CPU, memory, and IP" width="880">
+  <br><sub><em>A real shell in the browser — tabbed multi-shell, live RTT / CPU / memory, drag-and-drop file transfer.</em></sub>
+</p>
+
+Open a tab for each shell. Drop a file into the terminal to upload it to
+the active working directory. Close the tab and reattach from another
+browser within the [session grace period](#terminal-history).
+
+The dashboard shows latency, CPU, memory and foreground processes. On a host
+running Claude Code, set `SWITCHBOARD_ACTIVITY=claude` to see session activity.
+This setting controls dashboard visibility. Granting Claude access to a
+machine is a separate [MCP setup](docs/mcp.md#claude-code).
+
+For a one-off pairing session on a separate host, run the following command.
 
 ```bash
 npx @switch-board/cli up        # prints a one-off token + URL
@@ -73,90 +87,7 @@ quick remote help. No sign-in required; the token *is* the key (see
 
 ---
 
-<a id="remote-mcp-connectors"></a>
-
-## AI connectors
-
-Run `npx @switch-board/cli login` on the target machine and keep the daemon
-running with peer access enabled. The hosted relay is ready to use.
-For a self-hosted relay, substitute your own origin in the URLs below.
-
-| Client | Connection | Setup |
-| --- | --- | --- |
-| Claude web, Desktop or Cowork | Remote MCP via OAuth with automatic registration | [Claude setup](docs/mcp.md#claude) |
-| Claude Code | Remote MCP over HTTP | [CLI command](docs/mcp.md#claude-code) |
-| ChatGPT | Remote MCP via OAuth | [Custom server](docs/mcp.md#chatgpt) · [Plugin packages](integrations/chatgpt-plugin/README.md) |
-| Doubao Pioneer | Remote MCP with a scoped Bearer token | [Custom headers](docs/mcp.md#pioneer) |
-| Meta Muse (experimental) | Read-only HTTP API with a scoped Bearer token | [Custom Connector](docs/muse.md) · [OpenAPI](docs/muse.openapi.yaml) |
-
-**First connection.** Add `https://shell.lfkdsk.org/mcp` in your MCP client.
-For OAuth, sign in and check the callback host. For manual setup, use
-**Authorized applications → Create token for a connector** in the dashboard.
-Keep the token in the client's credential store. A URL from `switchboard up`
-grants a full shell and must never be used as a connector credential.
-
-Select one machine and keep only `nodes:read` for the first test. Ask the
-assistant to **list my Switchboard machines and show which are online**.
-Compare the result with the dashboard. To add file access later, authorize
-again with `fs:read` and revoke the old grant. [Troubleshooting](docs/mcp.md#troubleshooting)
-
-**Before granting more access.** File tools can reach all configured roots.
-The default root is the daemon user's home. Set
-`SWITCHBOARD_FS_ROOTS` on the host to narrow access. Grant `fs:write` only
-for file changes. The separate `exec` permission runs commands as the daemon
-user and can reach files outside those roots. [Permissions and limits](docs/app-api.md#api)
-
-## Activity and history
-
-| Question | Where to look |
-| --- | --- |
-| Has a device checked in recently? | The dashboard's online indicator comes from automatic heartbeats. A machine can stay online while nobody is using it. |
-| What did a connector do? | Expand **Recent application operations** in the dashboard. Open a row for its summary and duration. [How to interpret results](docs/app-api.md#dashboard-and-audit) |
-| What happened in a terminal? | Run `switchboard history <node>` to list [recorded sessions](#terminal-history) on the target. |
-| How did a detached command finish? | Run `switchboard jobs <node>` and inspect the [background job](#background-jobs) on that machine. |
-
-Use **Authorized applications → Revoke** to block future calls. A command
-that already passed authorization may keep running.
-
-## What you get
-
-- **🖥️ A real terminal in the browser** — full xterm.js: 256-color, resize,
-  scrollback, copy/paste, and Nerd Font icons, so a Powerline/Starship prompt
-  looks the same as it does locally. Not a log viewer — your actual shell.
-- **📊 All your machines, one dashboard** — sign in with GitHub and every machine
-  you've bound is listed with live status: online/offline, round-trip latency,
-  CPU, memory, and last-seen.
-- **🤝 Share by one-time code** — generate a ten-minute, single-use invitation
-  for one machine. The recipient redeems it while signed in, so access binds to
-  their GitHub identity; set an expiry or revoke it later.
-- **👀 See what each host is doing** — without opening a shell. Every machine
-  shows the foreground process of each open shell, how long it's been quiet, and
-  the busiest processes on the box. Opt in with `SWITCHBOARD_ACTIVITY=claude` and
-  running **Claude Code** sessions show up too: what each one is working on,
-  which tool it's running, and whether it's mid-task or waiting on you — the
-  thing cpu% can't tell you, since an agent blocked on an API call looks idle.
-- **🔗 Machines that can reach each other** — not just browser→machine. From any
-  host you've signed in: `switchboard nodes` lists the others, `switchboard exec
-  <node> <cmd>` runs something on one, `switchboard shell <node>` opens a shell
-  on one. The agent already running on your laptop can drive the build box.
-- **🗂️ Multiple shells, tmux-style** — open as many tabs as you want on a single
-  machine. Shells survive tab reloads and flaky links; in account mode they keep
-  running even after you close the browser. The machine, not the browser, keeps
-  the list of open shells, so any browser on any device reattaches right where
-  you left off.
-- **📁 Drag-and-drop file transfer** — drop a file onto the page to upload it
-  into the active shell's working directory, or pull any file off the host with a
-  click.
-- **🔌 Works behind NAT** — the daemon dials out over WebSocket. No inbound
-  ports, no firewall rules, no VPN, no tunnel to babysit.
-- **💤 Free at idle** — built on Cloudflare's hibernatable WebSockets, so idle
-  terminals cost nothing and the whole thing runs on the free Workers plan.
-- **🛠️ Self-hostable** — the relay is a few hundred lines of Worker code. Deploy
-  your own and own the entire stack end to end.
-
----
-
-## Two ways to connect
+### Two ways to connect
 
 |                          | **Account** — `switchboard login`     | **Token** — `switchboard up`           |
 | ------------------------ | ------------------------------------- | -------------------------------------- |
@@ -191,112 +122,12 @@ can use `exec` and `shell` only while the target daemon has peer access enabled;
 `SWITCHBOARD_PEER=0` continues to block machine-to-machine access without
 blocking a shared browser terminal.
 
-### Keep it running — macOS menu-bar app
-
-Rather than leaving the CLI in a terminal window, you can run Switchboard as a
-**menu-bar app** that lives in the top-right (no Dock icon), shows live status,
-and can launch at login. It supervises the same daemon under the hood. Grab a prebuilt `.dmg` from the
-[Releases](https://github.com/lfkdsk/Switchboard/releases) page (arm64 or Intel),
-or build it yourself from [`macos/`](macos/README.md):
-
-```bash
-cd macos && scripts/make-app.sh && open build/Switchboard.app
-```
-
-### Keep it running — Windows tray app
-
-The same thing for Windows: a **notification-area app** with live status, a
-Settings window, and a "start when I sign in" entry, supervising the same daemon
-with its own bundled Node. Grab `Switchboard-<version>-x64-setup.exe` (per-user,
-no admin) or the portable `.zip` from the
-[Releases](https://github.com/lfkdsk/Switchboard/releases) page, or build it from
-[`windows/`](windows/README.md):
-
-```powershell
-cd windows; scripts\make-app.ps1; build\Switchboard\Switchboard.exe
-```
-
-### Keep it running — Linux background service
-
-On Linux the daemon runs as a **systemd user service**, so it starts at boot and
-keeps running after you log out — no terminal window, no tray icon needed:
-
-```bash
-npm install -g @switch-board/cli
-switchboard login                  # bind this machine; Ctrl-C once it connects
-switchboard service install
-```
-
-That writes `~/.config/systemd/user/switchboard.service`, enables it, and turns on
-[lingering](https://www.freedesktop.org/software/systemd/man/loginctl.html#enable-linger%20USER%E2%80%A6)
-so it survives logout. From there it's an ordinary unit:
-
-```bash
-systemctl --user status switchboard.service
-journalctl --user -u switchboard.service -f
-switchboard service uninstall
-```
-
-It installs at **user** scope, not `/etc/systemd/system` — the daemon reads your
-`~/.switchboard/config.json` and spawns *your* login shell, so it runs as you and
-needs no root. Sign in first: without a stored credential the service would mint
-a fresh random token on every restart and nobody would ever see the URL. To pin a
-token you already hold, use `switchboard service install --token <token>`.
-
-> **Build prerequisite:** node-pty ships prebuilt binaries for macOS and Windows
-> but **not Linux**, so installing compiles it from source. If `npm install`
-> fails, you're missing a toolchain:
-> `apt install -y python3 make g++` (or `dnf groupinstall "Development Tools"`).
-> On a read-only distro where you can't install one — SteamOS, Silverblue — see
-> [Running on a Steam Deck](docs/steam-deck.md), which also covers suspend,
-> waking the machine over Wi-Fi, and the `bash -lc` PATH trap.
-
-> **No systemd?** On Alpine/Devuan (OpenRC) or WSL without systemd, `service
-> install` will tell you so — run `switchboard up` under your own supervisor
-> instead. It handles `SIGTERM` cleanly and exits 0 when the relay hands its
-> circuit to a newer daemon, so `Restart=on-failure` semantics work anywhere.
-
-### One daemon at a time
-
-Circuits are last-writer-wins: whoever dials in last gets the line, and the
-daemon that was serving this machine is dropped — taking the shells open in it
-along. That's the right answer for a restart and the wrong one for a forgotten
-terminal. `switchboard up` therefore refuses to start when something is already
-up — the menu-bar app, the tray app, the systemd service, another window — and
-names the explicit override:
-
-```
-! Switchboard is already running on this machine (the menu-bar app, pid 4821).
-
-Refusing to start another daemon. Leave the running one alone, or explicitly override with:
-
-  switchboard up --force
-```
-
-The default is **no**, including in scripts with no terminal: `up` exits nonzero
-and starts nothing. `--force` (or `SWITCHBOARD_FORCE=1`) is required to replace
-or join a running daemon. App and systemd supervisor restarts retain their
-intentional takeover behaviour. `switchboard login` still asks before sending
-you to the browser, and `service install` asks before `enable --now` starts the
-unit.
-
-Each daemon records itself in `~/.switchboard/daemons.json` (mode `0600`) and
-takes itself off again on the way out. It's a record, not a lock: entries are
-checked against the live process, so one left behind by a `kill -9` never blocks
-a start. Two daemons on *different* circuits — a signed-in one and an `up
---token` share — remain possible with `--force`; they run side by side rather
-than replacing one another.
-
-<p align="center">
-  <img src="docs/landing.png" alt="The Switchboard landing page: sign in with GitHub, or paste a one-off token" width="720">
-</p>
-
----
-
 ## Machines can reach each other
 
-Sign in on two machines and each one can see and drive the other — no browser in
-the middle:
+Run `npx @switch-board/cli login` on each host and leave the daemons running.
+In another terminal, use the [installed CLI](#cli-reference) or replace
+`switchboard` with `npx @switch-board/cli`. Choose a target from `nodes`
+and substitute its name for `build-box` below.
 
 ```bash
 switchboard nodes                         # owned + shared machines, OS/arch, live status
@@ -467,20 +298,170 @@ row on the dashboard and in `switchboard nodes` says `peers off`.
 
 ---
 
+<a id="remote-mcp-connectors"></a>
+
+## AI connectors
+
+Run `npx @switch-board/cli login` on the target machine and keep the daemon
+running with peer access enabled. The hosted relay is ready to use.
+For a self-hosted relay, substitute your own origin in the URLs below.
+
+| Client | Connection | Setup |
+| --- | --- | --- |
+| Claude web, Desktop or Cowork | Remote MCP via OAuth with automatic registration | [Claude setup](docs/mcp.md#claude) |
+| Claude Code | Remote MCP over HTTP | [CLI command](docs/mcp.md#claude-code) |
+| ChatGPT | Remote MCP via OAuth | [Custom server](docs/mcp.md#chatgpt) · [Plugin packages](integrations/chatgpt-plugin/README.md) |
+| Doubao Pioneer | Remote MCP with a scoped Bearer token | [Custom headers](docs/mcp.md#pioneer) |
+| Meta Muse (experimental) | Read-only HTTP API with a scoped Bearer token | [Custom Connector](docs/muse.md) · [OpenAPI](docs/muse.openapi.yaml) |
+
+**First connection.** Add `https://shell.lfkdsk.org/mcp` in your MCP client.
+For OAuth, sign in and check the callback host. For manual setup, use
+**Authorized applications → Create token for a connector** in the dashboard.
+Keep the token in the client's credential store. A URL from `switchboard up`
+grants a full shell and must never be used as a connector credential.
+
+Select one machine and keep only `nodes:read` for the first test. Ask the
+assistant to **list my Switchboard machines and show which are online**.
+Compare the result with the dashboard. To add file access later, authorize
+again with `fs:read` and revoke the old grant. [Troubleshooting](docs/mcp.md#troubleshooting)
+
+**Before granting more access.** File tools can reach all configured roots.
+The default root is the daemon user's home. Set
+`SWITCHBOARD_FS_ROOTS` on the host to narrow access. Grant `fs:write` only
+for file changes. The separate `exec` permission runs commands as the daemon
+user and can reach files outside those roots. [Permissions and limits](docs/app-api.md#api)
+
+## Activity and history
+
+| Question | Where to look |
+| --- | --- |
+| Has a device checked in recently? | The dashboard's online indicator comes from automatic heartbeats. A machine can stay online while nobody is using it. |
+| What did a connector do? | Expand **Recent application operations** in the dashboard. Open a row for its summary and duration. [How to interpret results](docs/app-api.md#dashboard-and-audit) |
+| What happened in a terminal? | Run `switchboard history <node>` to list [recorded sessions](#terminal-history) on the target. |
+| How did a detached command finish? | Run `switchboard jobs <node>` and inspect the [background job](#background-jobs) on that machine. |
+
+Use **Authorized applications → Revoke** to block future calls. A command
+that already passed authorization may keep running.
+
+## Keep machines connected
+
+Choose a background service for [macOS](#keep-it-running--macos-menu-bar-app), [Windows](#keep-it-running--windows-tray-app) or [Linux](#keep-it-running--linux-background-service).
+
+### Keep it running — macOS menu-bar app
+
+Rather than leaving the CLI in a terminal window, you can run Switchboard as a
+**menu-bar app** that lives in the top-right (no Dock icon), shows live status,
+and can launch at login. It supervises the same daemon under the hood. Grab a prebuilt `.dmg` from the
+[Releases](https://github.com/lfkdsk/Switchboard/releases) page (arm64 or Intel),
+or build it yourself from [`macos/`](macos/README.md):
+
+```bash
+cd macos && scripts/make-app.sh && open build/Switchboard.app
+```
+
+### Keep it running — Windows tray app
+
+The same thing for Windows: a **notification-area app** with live status, a
+Settings window, and a "start when I sign in" entry, supervising the same daemon
+with its own bundled Node. Grab `Switchboard-<version>-x64-setup.exe` (per-user,
+no admin) or the portable `.zip` from the
+[Releases](https://github.com/lfkdsk/Switchboard/releases) page, or build it from
+[`windows/`](windows/README.md):
+
+```powershell
+cd windows; scripts\make-app.ps1; build\Switchboard\Switchboard.exe
+```
+
+### Keep it running — Linux background service
+
+On Linux the daemon runs as a **systemd user service**, so it starts at boot and
+keeps running after you log out — no terminal window, no tray icon needed:
+
+```bash
+npm install -g @switch-board/cli
+switchboard login                  # bind this machine; Ctrl-C once it connects
+switchboard service install
+```
+
+That writes `~/.config/systemd/user/switchboard.service`, enables it, and turns on
+[lingering](https://www.freedesktop.org/software/systemd/man/loginctl.html#enable-linger%20USER%E2%80%A6)
+so it survives logout. From there it's an ordinary unit:
+
+```bash
+systemctl --user status switchboard.service
+journalctl --user -u switchboard.service -f
+switchboard service uninstall
+```
+
+It installs at **user** scope, not `/etc/systemd/system` — the daemon reads your
+`~/.switchboard/config.json` and spawns *your* login shell, so it runs as you and
+needs no root. Sign in first: without a stored credential the service would mint
+a fresh random token on every restart and nobody would ever see the URL. To pin a
+token you already hold, use `switchboard service install --token <token>`.
+
+> **Build prerequisite:** node-pty ships prebuilt binaries for macOS and Windows
+> but **not Linux**, so installing compiles it from source. If `npm install`
+> fails, you're missing a toolchain:
+> `apt install -y python3 make g++` (or `dnf groupinstall "Development Tools"`).
+> On a read-only distro where you can't install one — SteamOS, Silverblue — see
+> [Running on a Steam Deck](docs/steam-deck.md), which also covers suspend,
+> waking the machine over Wi-Fi, and the `bash -lc` PATH trap.
+
+> **No systemd?** On Alpine/Devuan (OpenRC) or WSL without systemd, `service
+> install` will tell you so — run `switchboard up` under your own supervisor
+> instead. It handles `SIGTERM` cleanly and exits 0 when the relay hands its
+> circuit to a newer daemon, so `Restart=on-failure` semantics work anywhere.
+
+### One daemon at a time
+
+Circuits are last-writer-wins: whoever dials in last gets the line, and the
+daemon that was serving this machine is dropped — taking the shells open in it
+along. That's the right answer for a restart and the wrong one for a forgotten
+terminal. `switchboard up` therefore refuses to start when something is already
+up — the menu-bar app, the tray app, the systemd service, another window — and
+names the explicit override:
+
+```
+! Switchboard is already running on this machine (the menu-bar app, pid 4821).
+
+Refusing to start another daemon. Leave the running one alone, or explicitly override with:
+
+  switchboard up --force
+```
+
+The default is **no**, including in scripts with no terminal: `up` exits nonzero
+and starts nothing. `--force` (or `SWITCHBOARD_FORCE=1`) is required to replace
+or join a running daemon. App and systemd supervisor restarts retain their
+intentional takeover behaviour. `switchboard login` still asks before sending
+you to the browser, and `service install` asks before `enable --now` starts the
+unit.
+
+Each daemon records itself in `~/.switchboard/daemons.json` (mode `0600`) and
+takes itself off again on the way out. It's a record, not a lock: entries are
+checked against the live process, so one left behind by a `kill -9` never blocks
+a start. Two daemons on *different* circuits — a signed-in one and an `up
+--token` share — remain possible with `--force`; they run side by side rather
+than replacing one another.
+
+<p align="center">
+  <img src="docs/landing.png" alt="The Switchboard landing page: sign in with GitHub, or paste a one-off token" width="720">
+</p>
+
+---
+
 ## How it works
 
-```
-       your machine(s)                  Cloudflare  (the operator)             your browser
-  ┌────────────────────────┐            ┌──────────────────────────┐
-  │  @switch-board/cli      │   wss      │  Worker + Durable Object │   wss    ┌────────────────┐
-  │  daemon  =  your shell  │ ─────────▶ │  "Circuit"  (one/token   │ ◀─────── │  xterm.js UI   │
-  │                         │  dials out │   or one/machine)        │ dials in │  + dashboard   │
-  └────────────────────────┘            │  + D1 account registry   │          └────────────────┘
-        no inbound ports                └──────────────────────────┘       tabs · files · stats
+```text
+Browser terminal ── WSS ──┐
+Peer CLI ────────── WSS ──┼── Cloudflare Worker ── Circuit ◀── WSS ── Host daemon
+AI assistant ─ HTTPS/MCP ─┘          │
+                              D1 registry & audit
 ```
 
-- Both ends **dial out** over WebSocket — keystrokes flow one way, terminal
-  output the other.
+The host initiates its connection. Browsers and CLI peers use WebSockets.
+MCP and HTTP API requests go through the Worker, which checks the grant and
+routes machine operations over the existing connection.
+
 - `idFromName(token-or-machine)` funnels every daemon and browser on the same
   circuit into a single Durable Object. Token circuits remain a shared stream.
   Account circuits stamp browser frames with the relay-authenticated principal
@@ -490,12 +471,9 @@ row on the dashboard and in `switchboard nodes` says `peers off`.
   see [the protocol note](docs/account-sessions-v1.md).
 - A small **D1** database holds the account bookkeeping — which machines belong to
   whom, hashed agent tokens, and the heartbeat that powers the live dashboard.
-  Terminal traffic never touches it.
-
-The repo ships **both ends** — relay and daemon — so protocol-level features
-(end-to-end encryption, port forwarding, …) can be built across the wire at once.
-The daemon is wire-compatible with [`@elsetech/webterm`](https://www.npmjs.com/package/@elsetech/webterm),
-which it's a clean reimplementation of.
+  D1 also holds connector grants and [operation summaries](docs/app-api.md#dashboard-and-audit).
+  Terminal recordings stay on the host. TLS terminates at the relay, so
+  choose an operator you trust.
 
 ---
 
