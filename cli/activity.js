@@ -5,7 +5,8 @@
  * The dashboard already shows cpu/mem/rtt, but those don't say *what* is
  * running, and for an AI agent they actively mislead: an agent waiting on an
  * API response burns ~0% cpu, so a busy machine reads as idle. This module
- * builds a small summary that rides along on the existing 2s `stats` heartbeat.
+ * builds a small summary that rides along on the `stats` heartbeat (every 2s
+ * while a client is attached, slower while nobody is watching).
  *
  * Three layers, cheapest first:
  *   1. shells — per PTY session: foreground process, cwd, and time since the
