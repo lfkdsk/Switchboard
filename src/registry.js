@@ -105,7 +105,7 @@ function withActivity(results) {
   return (results || []).map((r) => {
     let activity = null;
     if (r.activity) { try { activity = JSON.parse(r.activity); } catch {} }
-    return { ...r, activity, peer: !!r.peer, online: isOnline(r.last_seen) };
+    return { ...r, activity, peer: !!r.peer, online: !!r.online && isOnline(r.last_seen) };
   });
 }
 
@@ -143,10 +143,14 @@ export async function listReachableMachines(env, accountId) {
   return owned.concat(shared);
 }
 
-// A machine is "online" while its heartbeat stays fresh — the `online` column is
-// only a hint, since a daemon that dies ungracefully never gets to clear it.
-// Mirrors the window the dashboard applies, so every caller agrees on who's up.
-const ONLINE_WINDOW_MS = 6000;
+// A machine is "online" while its heartbeat stays fresh. An unwatched daemon
+// heartbeats every ~20s (cli STATS_IDLE_INTERVAL_MS — the slow cadence that
+// keeps idle Durable Object traffic inside the free tier), so allow three
+// missed idle beats before writing a machine off. The `online` column narrows
+// the window from the other side: a clean shutdown clears it immediately
+// (webSocketClose → setMachineOffline), while a daemon that dies ungracefully
+// never gets to — that case is what the freshness check is for.
+const ONLINE_WINDOW_MS = 60000;
 export function isOnline(lastSeen) {
   return Date.now() - lastSeen < ONLINE_WINDOW_MS;
 }
@@ -156,10 +160,10 @@ export function isOnline(lastSeen) {
 // and looks like a bug. Returns { ok } or { ok:false, reason }.
 export async function deleteMachine(env, machineId, accountId) {
   const row = await env.DB.prepare(
-    "SELECT account_id, last_seen FROM machines WHERE machine_id=?",
+    "SELECT account_id, online, last_seen FROM machines WHERE machine_id=?",
   ).bind(machineId).first();
   if (!row || row.account_id !== accountId) return { ok: false, reason: "not-found" };
-  if (isOnline(row.last_seen)) return { ok: false, reason: "online" };
+  if (!!row.online && isOnline(row.last_seen)) return { ok: false, reason: "online" };
   // A host keeps its machine id across reinstalls. Delete grants with the row so
   // re-registering that id cannot revive access the owner believed was removed.
   await env.DB.batch([

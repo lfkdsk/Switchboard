@@ -327,8 +327,14 @@ export class Circuit extends DurableObject {
       }
       return;
     }
+    // Pre-account-sessions daemons get the aggregated bool. Exclude the socket
+    // only when it is the one going away: its readyState can still read OPEN
+    // inside its own close handling, which would hold `online` up forever. A
+    // socket that just CONNECTED must count itself, or the first viewer on a
+    // token circuit never flips the daemon to online.
+    const exclude = online === false ? browserSocket : null;
     const anyOnline = this.ctx.getWebSockets("browser")
-      .some((browser) => browser !== browserSocket && browser.readyState === WS_OPEN);
+      .some((browser) => browser !== exclude && browser.readyState === WS_OPEN);
     this.safeSend(daemon, JSON.stringify({ type: "peer-status", online: anyOnline }));
   }
 

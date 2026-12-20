@@ -43,9 +43,11 @@ class Statement {
       const grant = this.db.grants.get(`${this.args[0]}:${this.args[1]}`);
       return grant ? { revoked_at: grant.revoked_at } : null;
     }
-    if (this.sql.startsWith("SELECT account_id, last_seen FROM machines")) {
+    if (this.sql.startsWith("SELECT account_id, online, last_seen FROM machines")) {
       const machine = this.db.machines.get(this.args[0]);
-      return machine ? { account_id: machine.account_id, last_seen: machine.last_seen } : null;
+      return machine
+        ? { account_id: machine.account_id, online: machine.online || 0, last_seen: machine.last_seen }
+        : null;
     }
     if (this.sql.startsWith("SELECT machine_id, access_expires_at FROM machine_share_codes")) {
       const share = this.db.shareCodes.get(this.args[0]);
@@ -308,4 +310,22 @@ test("deleting an offline machine also deletes every grant", async () => {
   assert.equal(env.DB.machines.size, 0);
   assert.equal(env.DB.grants.size, 0);
   assert.equal(env.DB.shareCodes.size, 0);
+});
+
+test("a live machine (flag set, heartbeat fresh) refuses deletion", async () => {
+  const env = envWithMachine({ online: 1, last_seen: Date.now() });
+  assert.deepEqual(await deleteMachine(env, "machine-1", "owner-1"), { ok: false, reason: "online" });
+  assert.equal(env.DB.machines.size, 1);
+});
+
+test("a cleanly stopped machine is deletable before the heartbeat window lapses", async () => {
+  // webSocketClose cleared the flag; the slow idle heartbeat window must not
+  // keep the row undeletable for another minute.
+  const env = envWithMachine({ online: 0, last_seen: Date.now() });
+  assert.deepEqual(await deleteMachine(env, "machine-1", "owner-1"), { ok: true });
+});
+
+test("an ungracefully dead machine (flag stuck) is deletable once its heartbeat is stale", async () => {
+  const env = envWithMachine({ online: 1, last_seen: Date.now() - 120000 });
+  assert.deepEqual(await deleteMachine(env, "machine-1", "owner-1"), { ok: true });
 });

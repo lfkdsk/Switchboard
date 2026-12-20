@@ -40,6 +40,7 @@ const peer = require("./peer");
 const { createTarget } = require("./lib/tcp-forward");
 const { handleFs } = require("./lib/fs-api");
 const { execDeadline } = require("./lib/exec-deadline");
+const { createStatsCadence } = require("./lib/stats-cadence");
 let activeFsRequests = 0;
 const { JobStore } = require("./lib/job-store");
 const {
@@ -1547,6 +1548,24 @@ const STATS_INTERVAL_MS = 2000;
 // even while the DO hibernates. Five missed ticks means the link is gone, not
 // that the other end is busy.
 const PONG_TIMEOUT_MS = 5 * STATS_INTERVAL_MS;
+// Stats frames are the daemon's only steady billable traffic (each one is a
+// Durable Object request at 20:1; the bare "ping" above is free). Send them
+// every tick only while someone is attached; idle machines report at the slow
+// cadence, which src/registry.js ONLINE_WINDOW_MS is sized against (3 beats).
+const STATS_IDLE_INTERVAL_MS = 20000;
+const WATCH_GRACE_MS = 60000; // stay fast briefly after the last watcher leaves
+const statsCadence = createStatsCadence({
+  fastMs: STATS_INTERVAL_MS, idleMs: STATS_IDLE_INTERVAL_MS, graceMs: WATCH_GRACE_MS,
+});
+let legacyPeerOnline = false; // aggregated peer-status from pre-account-sessions relays
+function watchersAttached() {
+  return scopedSessions() ? browserClients.size > 0 : legacyPeerOnline;
+}
+// Call after anything that changes who is attached. An idle → watched flip
+// sends a fresh frame at once so the client that just arrived sees live data.
+function noteWatchers() {
+  if (statsCadence.setWatching(watchersAttached())) sendStats(true);
+}
 // A TCP connection that opens but never completes the upgrade would otherwise
 // sit in CONNECTING with no deadline of its own.
 const HANDSHAKE_TIMEOUT_MS = 15000;
@@ -1660,6 +1679,7 @@ function terminateAccountSessions(accountId, reason) {
     endClientRequests(principal);
     browserClients.delete(clientId);
   }
+  noteWatchers();
   if (exits.length) log(`[sessions] terminating ${exits.length} session(s): ${reason}`);
   void broadcastSessions();
 }
@@ -1711,7 +1731,7 @@ function handleRelayControl(message) {
         }
       }
       void broadcastSessions();
-      sendStats();
+      sendStats(true); // the protocol just switched shape: push a fresh owner view now
       break;
     case "browser-status": {
       if (!scopedSessions()) return;
@@ -1753,6 +1773,7 @@ function handleRelayControl(message) {
           }
         }
       }
+      noteWatchers();
       emitStatus("peer", { online: !!message.online, account: principal.accountId });
       break;
     }
@@ -1879,6 +1900,8 @@ function handleBrowserControl(principal, msg) {
 function connect() {
   accountProtocolState = BOUND ? "pending" : "legacy";
   browserClients.clear();
+  legacyPeerOnline = false;
+  noteWatchers(); // fresh link: nobody is attached until the relay says so
   requestRoutes.clear();
   ws = new WebSocket(wsUrl, {
     handshakeTimeout: HANDSHAKE_TIMEOUT_MS,
@@ -1966,6 +1989,8 @@ function connect() {
     }
     if (msg.type === "peer-status") {
       log("[relay] browser " + (msg.online ? "connected" : "disconnected"));
+      legacyPeerOnline = !!msg.online;
+      noteWatchers();
       emitStatus("peer", { online: !!msg.online });
       for (const storageId of sessions.keys()) {
         if (msg.online) cancelSessionCleanup(storageId);
@@ -2608,7 +2633,7 @@ function refreshMemAvailable() {
     memAvailable = os.freemem(); // Windows os.freemem() already reports available
   }
 }
-function sendStats() {
+function sendStats(force = false) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   // A half-open link still accepts ws.send() — the frames go into the kernel's
   // send buffer and TCP retransmits them for ~15 minutes before giving up. For
@@ -2638,21 +2663,29 @@ function sendStats() {
   } : null;
   const act = activityForPrincipal(ownerPrincipal);
   try {
-    const ownerStats = statsMessage(cpu, memUsed, total, cores, act);
-    if (scopedSessions()) {
-      // The owner copy is both the supervisory live view and the only heartbeat
-      // persisted by the relay. Each grantee receives an account-filtered copy.
-      sendCtl(ownerStats, ownerRoute());
-      const guests = new Map();
-      for (const principal of browserClients.values()) {
-        if (principal.accessVia === "grant") guests.set(principal.accountId, principal);
+    // Relay frames ride the adaptive cadence (2s watched / 20s idle); the local
+    // status event and the free edge ping below stay on every tick, so the
+    // menu-bar app, RTT and half-open detection never coarsen.
+    if (statsCadence.shouldSend(Date.now(), force)) {
+      const ownerStats = statsMessage(cpu, memUsed, total, cores, act);
+      if (scopedSessions()) {
+        // The owner copy is both the supervisory live view and the only heartbeat
+        // persisted by the relay. Each grantee receives an account-filtered copy.
+        sendCtl(ownerStats, ownerRoute());
+        const guests = new Map();
+        for (const principal of browserClients.values()) {
+          if (principal.accessVia === "grant") guests.set(principal.accountId, principal);
+        }
+        for (const principal of guests.values()) {
+          sendCtl(statsMessage(cpu, memUsed, total, cores, activityForPrincipal(principal)),
+            accountRoute(principal.accountId));
+        }
+      } else if (legacySessions()) {
+        ws.send(JSON.stringify(ownerStats));
       }
-      for (const principal of guests.values()) {
-        sendCtl(statsMessage(cpu, memUsed, total, cores, activityForPrincipal(principal)),
-          accountRoute(principal.accountId));
+      if (process.env.SWITCHBOARD_DEBUG_STATS) {
+        logErr(`[stats] relay frame sent (${statsCadence.fast() ? "watched" : "idle"} cadence)`);
       }
-    } else if (legacySessions()) {
-      ws.send(JSON.stringify(ownerStats));
     }
     emitStatus("stats", { cpu, memUsed, memTotal: total, cores, rtt: lastRtt, act });
     // Probe the relay edge for the next tick's rtt (auto-ponged, no DO wake).

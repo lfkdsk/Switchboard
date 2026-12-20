@@ -1205,7 +1205,9 @@
       sock.onerror = () => { try { sock.close(); } catch {} }; // its own onclose drives the retry
     }
     function sendJson(o) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o)); }
-    function startPing() { stopPing(); const probe = () => { if (ws && ws.readyState === WebSocket.OPEN) { lastPingT = Date.now(); sendJson({ type: "ping", t: lastPingT }); } }; probe(); pingTimer = setInterval(probe, 4000); }
+    // 15s: each ping+pong pair is two billable relay messages, and this only
+    // feeds the RTT readout — still far under Cloudflare's ~100s WS idle timeout.
+    function startPing() { stopPing(); const probe = () => { if (ws && ws.readyState === WebSocket.OPEN) { lastPingT = Date.now(); sendJson({ type: "ping", t: lastPingT }); } }; probe(); pingTimer = setInterval(probe, 15000); }
     function stopPing() { if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } }
 
     function finishReplay(sid, sh) {
