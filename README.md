@@ -164,7 +164,7 @@ host must be exactly `127.0.0.1`, `::1`, or `localhost` (`localhost` is pinned t
 `127.0.0.1`, without DNS lookup).
 
 The command prints `forwarding 127.0.0.1:3425 → n251 127.0.0.1:3425` and stays
-in the foreground. Ctrl-C closes all listeners and connections. It uses the
+in the foreground. Ctrl-C or SIGTERM closes all listeners and connections. It uses the
 same account/grant authorization as `exec`; `--no-peer` on the target refuses
 forwarding. The target needs CLI **1.5.0 or newer** (`tcp-v1`); it opens sockets
 directly with Node, with no `nc` dependency or relay deployment required.
@@ -174,8 +174,24 @@ Each connection has a separate request ID. Binary bytes are base64-encoded in
 in each direction. This bounds buffering across the relay and supports HTTP,
 SSE, concurrent connections, and TCP half-close. Up to 128 connections are
 accepted per forward command / target daemon; failed target connections close
-locally with a reason on stderr. Connections are not resumed after a relay
-or daemon disconnect.
+locally with a reason on stderr.
+
+Once it is running, `forward` survives laptop sleep, relay restarts and the target
+going offline. It keeps its local ports open and reconnects with jittered
+exponential backoff (up to 30 seconds), printing one line when the connection is
+lost and one when it is back. A dead relay connection is detected by silence and
+by waking from sleep, using a `ping` that the relay edge answers; an unused
+forward pings at most every 20 seconds. If a new local connection arrives after
+more than 5 seconds of silence, the link is checked first (2 seconds at most).
+
+- TCP connections that were already open cannot be resumed. They are closed at
+  once, so clients can retry.
+- New local connections wait up to 10 seconds for the link, then are closed with
+  a reason on stderr.
+- `forward` exits non-zero, with the reason, when retrying cannot help: access was
+  revoked or expired, the login is no longer valid, or the target no longer
+  accepts peers or supports `tcp-v1`. The very first connection is not retried
+  this way either: if the target is offline at startup, the command fails.
 
 ### For the agent on the other end
 

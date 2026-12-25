@@ -435,7 +435,9 @@ function doPeer() {
       "Run `switchboard nodes` to see them.\n");
     process.exit(1);
   }
-  if (sub === "forward") return run(peer.cmdForward(ctx, { target: args.target, specs: args.rest }));
+  if (sub === "forward") {
+    return run(peer.cmdForward(ctx, { target: args.target, specs: args.rest }).then((forward) => forward.done));
+  }
   if (sub === "shell") {
     // An explicit session id is a positional, not a flag value: `--attach <sid>`
     // sitting before the machine name would be ambiguous about which is which.

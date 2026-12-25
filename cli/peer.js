@@ -30,6 +30,7 @@ const {
 const { finalizeDownload, parseCopyOperands, removeFile } = require("./lib/peer-utils");
 const net = require("node:net");
 const { bridge, parseSpec, LOOPBACK, VERSION_ERROR } = require("./lib/tcp-forward");
+const { createForwardLink } = require("./lib/forward-link");
 
 const CAPABILITY_TIMEOUT_MS = 2000;
 const PROGRESS_MIN_BYTES = 1024 * 1024;
@@ -130,7 +131,7 @@ class PeerSocket extends EventEmitter {
           return;
         }
         const tried = this.attempt > 1 ? ` after ${this.attempt} attempts` : "";
-        this.failed(`Relay refused the connection (${res.statusCode}): ${body.trim() || "no reason given"}${tried}`);
+        this.failed(`Relay refused the connection (${res.statusCode}): ${body.trim() || "no reason given"}${tried}`, res.statusCode);
       });
     });
     inner.on("error", (e) => {
@@ -140,11 +141,11 @@ class PeerSocket extends EventEmitter {
       else { console.error("\nConnection failed: " + e.message + "\n"); process.exitCode = 255; }
     });
   }
-  failed(message) {
+  failed(message, statusCode) {
     if (!this.onFailure) return fail(message);
     if (this.reportedFailure) return;
     this.reportedFailure = true;
-    this.onFailure(new Error(message));
+    this.onFailure(Object.assign(new Error(message), { statusCode }));
   }
   get readyState() { return this.inner ? this.inner.readyState : 0; }
   get bufferedAmount() { return this.inner ? this.inner.bufferedAmount || 0 : 0; }
@@ -1075,7 +1076,9 @@ function requireCapabilities(ws, send, required, purpose) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       cleanup();
-      reject(new Error(required.includes("tcp-v1") ? VERSION_ERROR : `Target daemon is too old for ${purpose}; update Switchboard on the target machine.`));
+      const error = new Error(required.includes("tcp-v1") ? VERSION_ERROR : `Target daemon is too old for ${purpose}; update Switchboard on the target machine.`);
+      // Silence is ambiguous: a daemon too old to answer, or one not back yet.
+      reject(Object.assign(error, { retryable: true }));
     }, CAPABILITY_TIMEOUT_MS);
     const onMessage = (data, isBinary) => {
       if (isBinary) return;
@@ -1119,58 +1122,105 @@ async function cmdForward(ctx, { target, specs }) {
   if (!specs?.length) throw new Error("Usage: switchboard forward <node> <spec>...");
   const parsed = specs.map(parseSpec);
   const { node } = await pickNode(ctx, target);
-  const ws = await capableSocket(ctx, node, ["tcp-v1"], "TCP forwarding");
-  const send = (message) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(message)); };
   const report = ctx.notify || ((line) => console.error(line));
-  const servers = [], connections = new Map();
+  // Local connections are either `waiting` for the relay link, or registered
+  // in `connections` under the id of the tcp-open sent for them.
+  const servers = [], connections = new Map(), waiting = new Set();
   const listening = new AbortController();
-  let stopped = false;
-  function stop() {
+  let stopped = false, fatal = null, link = null, settle;
+  const done = new Promise((resolve, reject) => { settle = { resolve, reject }; });
+  done.catch(() => {}); // startup failures are thrown below instead
+  const send = (message) => link.send(message);
+  function stop(error = null) {
     if (stopped) return;
     stopped = true;
+    fatal = error;
     listening.abort();
     for (const server of servers) server.close();
-    for (const entry of connections.values()) entry.close();
-    connections.clear();
-    process.off("SIGINT", stop);
-    process.off("SIGTERM", stop);
-    hangUp(ws);
+    for (const entry of [...connections.values(), ...waiting]) entry.close();
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    const ws = link.stop();
+    if (ws) hangUp(ws);
+    if (error) settle.reject(error);
+    else settle.resolve();
   }
-  ws.on("close", stop);
-  ws.on("error", (error) => { report(`forward: ${error.message}`); stop(); });
-  ws.on("message", (data, binary) => {
-    if (binary) return;
-    let msg;
-    try { msg = JSON.parse(data.toString()); } catch { return; }
-    if (msg.type === "_relay" && ["daemon-offline", "access-revoked", "access-expired"].includes(msg.event)) {
-      report(`forward: ${msg.event}`);
-      stop();
-      return;
-    }
-    connections.get(msg.id)?.receive(msg);
+  function onSignal() {
+    stop();
+    // Everything is closed, but a DNS lookup or handshake that was under way
+    // can still hold the process for many seconds.
+    setTimeout(() => process.exit(), 500).unref();
+  }
+
+  await new Promise((resolve, reject) => {
+    link = createForwardLink({
+      timings: ctx.forwardTimings,
+      // The first dial keeps the usual short 5xx retries; afterwards the link's
+      // own backoff takes over, and quietly.
+      dial: (onFailure, first) => peerSocket(first ? ctx : { ...ctx, handshakeRetryDelays: [] }, node.machine_id, onFailure),
+      check: (ws) => requireCapabilities(ws, (m) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(m)); },
+        ["tcp-v1"], "TCP forwarding"),
+      isBusy: () => connections.size > 0,
+      hasWaiting: () => waiting.size > 0,
+      onUp(reconnected) {
+        if (reconnected) report(`forward: reconnected to ${target}`);
+        resolve();
+        for (const entry of [...waiting]) entry.open();
+      },
+      onDown(error) {
+        report(`forward: connection to ${target} lost (${error.message}); reconnecting`);
+        for (const entry of [...connections.values()]) entry.lost();
+      },
+      onFatal(error) {
+        reject(error);
+        if (link) stop(error);
+      },
+      onMessage: (msg) => connections.get(msg.id)?.receive(msg),
+    });
   });
   if (ctx.forwardSignals !== false) {
-    process.on("SIGINT", stop);
-    process.on("SIGTERM", stop);
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
   }
   try {
     for (const spec of parsed) {
-      if (stopped) throw new Error("Forward connection closed during startup");
+      if (stopped) break;
       if (!LOOPBACK.has(spec.bindHost)) report(`WARNING: forwarding listens on non-loopback address ${spec.bindHost}; other machines may connect.`);
       const server = net.createServer({ allowHalfOpen: true }, (socket) => {
         if (stopped) { socket.destroy(); return; }
-        if (connections.size >= 128) { socket.destroy(); report("forward: too many TCP connections"); return; }
-        const id = crypto.randomUUID();
-        let stream = null;
-        const timer = setTimeout(() => {
-          report("forward: target TCP connection timed out");
-          entry.close();
-        }, 15000);
+        if (connections.size + waiting.size >= 128) { socket.destroy(); report("forward: too many TCP connections"); return; }
+        let id = null, stream = null, timer = null;
+        const expire = (ms, reason) => {
+          clearTimeout(timer);
+          timer = setTimeout(() => { report(`forward: ${reason}`); entry.close(); }, ms);
+        };
         const entry = {
+          wait() {
+            connections.delete(id);
+            waiting.add(entry);
+            expire(link.timings.wait, `no connection to ${target} after ${link.timings.wait / 1000}s; closed a local connection to port ${spec.localPort}`);
+          },
+          open() {
+            waiting.delete(entry);
+            id = crypto.randomUUID();
+            connections.set(id, entry);
+            expire(15000, "target TCP connection timed out");
+            send({ type: "tcp-open", id, host: spec.targetHost, port: spec.targetPort });
+          },
+          // The link is gone. A stream cannot be resumed; a connection that
+          // never became one has lost nothing and can be opened again.
+          lost() {
+            if (stream) stream.close();
+            else entry.wait();
+          },
           close() {
             clearTimeout(timer);
+            waiting.delete(entry);
             if (stream) stream.close();
-            else { send({ type: "tcp-close", id }); socket.destroy(); connections.delete(id); }
+            else {
+              if (connections.delete(id)) send({ type: "tcp-close", id });
+              socket.destroy();
+            }
           },
           receive(msg) {
             if (msg.type === "tcp-ready" && !stream) {
@@ -1189,9 +1239,9 @@ async function cmdForward(ctx, { target, specs }) {
         socket.on("error", (error) => {
           if (!stream) { report(`forward: ${error.message}`); entry.close(); }
         });
-        socket.on("close", () => { if (!stream && connections.has(id)) entry.close(); });
-        connections.set(id, entry);
-        send({ type: "tcp-open", id, host: spec.targetHost, port: spec.targetPort });
+        socket.on("close", () => { if (!stream) entry.close(); });
+        entry.wait();
+        if (link.usable()) entry.open();
       });
       servers.push(server);
       await new Promise((resolve, reject) => {
@@ -1210,11 +1260,14 @@ async function cmdForward(ctx, { target, specs }) {
           signal: listening.signal,
         }, ready);
       });
-      if (stopped) return { servers, stop };
-      server.on("error", (error) => { report(`forward: ${error.message}`); stop(); });
+      if (stopped) break;
+      server.on("error", (error) => stop(error));
       report(`forwarding ${spec.bindHost}:${spec.localPort} → ${target} ${spec.targetHost}:${spec.targetPort}`);
     }
-    return { servers, stop };
+    if (fatal) throw fatal;
+    // `done` settles when forwarding ends: rejected if it cannot continue,
+    // resolved after stop() or a signal.
+    return { servers, stop: () => stop(), done };
   } catch (error) { stop(); throw error; }
 }
 
