@@ -36,7 +36,8 @@ async function until(predicate) {
 
 // Real CLI daemon + client over real WebSockets. The in-process relay uses the
 // Worker's actual identity stamping / response routing helpers, with isolated HOME.
-async function fixture(t, { noPeer = false } = {}) {
+// legacyRelay stands in for one that predates account-scoped sessions.
+async function fixture(t, { noPeer = false, legacyRelay = false } = {}) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'switchboard-forward-'));
   fs.mkdirSync(path.join(home, '.switchboard'));
   fs.writeFileSync(path.join(home, '.switchboard/config.json'), JSON.stringify({ agentToken: 'test-token', machineId: 'test-node' }));
@@ -46,7 +47,7 @@ async function fixture(t, { noPeer = false } = {}) {
   });
   const port = await listen(server);
   // refuse: HTTP status for new handshakes per role; stall: never answer them.
-  const refuse = {}, stats = { dials: 0, pings: 0 };
+  const refuse = {}, stats = { dials: 0, pings: 0, beats: 0 };
   const stalled = [];
   let stall = false;
   const verifyClient = ({ req }, answer) => {
@@ -67,15 +68,22 @@ async function fixture(t, { noPeer = false } = {}) {
     if (url.searchParams.get('role') === 'daemon') {
       daemon = ws;
       nonce = url.searchParams.get('protocol-nonce');
-      relay({ type: '_relay', event: 'account-sessions', version: 1, nonce, ownerAccountId: 'owner', activeGrants: [] });
+      if (!legacyRelay) relay({ type: '_relay', event: 'account-sessions', version: 1, nonce, ownerAccountId: 'owner', activeGrants: [] });
       tell('daemon-online');
-      for (const identity of clients.values()) relay({ type: '_relay', event: 'browser-status', online: true, ...identity });
+      if (legacyRelay) relay({ type: 'peer-status', online: clients.size > 0 });
+      else for (const identity of clients.values()) relay({ type: '_relay', event: 'browser-status', online: true, ...identity });
       ws.on('close', () => { if (daemon === ws) { daemon = null; tell('daemon-offline'); } });
       ws.on('message', (data) => {
         if (data.toString() === 'ping') { ws.send('pong'); return; }
+        if (legacyRelay) {
+          if (JSON.parse(data).type === 'stats') stats.beats++;
+          for (const browser of clients.keys()) browser.send(data.toString());
+          return;
+        }
         const scoped = routeDaemonMessage(data.toString());
         if (!scoped || typeof scoped.message !== 'string') return;
         let message = JSON.parse(scoped.message);
+        if (message.type === 'stats' && scoped.route.kind === 'owner') stats.beats++;
         if (mute && message.type === 'capabilities') return;
         if (old && message.type === 'capabilities') message.features = message.features.filter(f => f !== 'tcp-v1');
         for (const [browser, identity] of clients) {
@@ -86,15 +94,15 @@ async function fixture(t, { noPeer = false } = {}) {
       const identity = { accountId: 'owner', accessVia: 'owner', clientId: crypto.randomUUID(), protocolNonce: nonce };
       clients.set(ws, identity);
       tell(daemon ? 'daemon-online' : 'daemon-offline', ws);
-      relay({ type: '_relay', event: 'browser-status', online: true, ...identity });
+      relay(legacyRelay ? { type: 'peer-status', online: true } : { type: '_relay', event: 'browser-status', online: true, ...identity });
       ws.on('message', (data) => {
         if (dead.has(ws)) return;
         if (data.toString() === 'ping') { stats.pings++; ws.send('pong'); return; }
-        if (daemon?.readyState === 1) daemon.send(stampBrowserMessage(data.toString(), identity));
+        if (daemon?.readyState === 1) daemon.send(legacyRelay ? data.toString() : stampBrowserMessage(data.toString(), identity));
       });
       ws.on('close', () => {
         clients.delete(ws);
-        relay({ type: '_relay', event: 'browser-status', online: false, ...identity });
+        relay(legacyRelay ? { type: 'peer-status', online: clients.size > 0 } : { type: '_relay', event: 'browser-status', online: false, ...identity });
       });
     }
   });
@@ -454,11 +462,74 @@ test('half-open link: found by the heartbeat with no new connection, and open on
 
 test('a silent but healthy link is pinged sparsely and never dropped', { timeout: 30000 }, async t => {
   const f = await fixture(t);
-  // Daemon stats arrive every 2s while a client is attached; none in this window.
+  // The daemon sends stats every 20s to a lone forward; none in this window.
   await f.forward(await echoServer(t), [], { tick: 20, stale: 50, idle: 500, probe: 200 });
   await delay(1700);
   assert.ok(f.stats.pings >= 1 && f.stats.pings <= 3, `${f.stats.pings} pings`);
   assert.equal(matching(f.notices, LOST).length, 0);
+});
+
+// Heartbeats the target daemon sends in 5s: none when idle (one per 20s, and a
+// client connecting has just reset that clock), at least two when watched.
+async function beatsIn5s(f) {
+  await delay(200); // let whatever was just sent take effect
+  const before = f.stats.beats;
+  await delay(5000);
+  return f.stats.beats - before;
+}
+
+test('a lone forward leaves the target on its idle heartbeat, within the online window', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  const fw = await f.forward(await echoServer(t));
+  await established(fw.port);
+  f.dropClients(); // a reconnect must not earn a fast spell either
+  await until(() => matching(f.notices, BACK).length);
+  await delay(200);
+  const before = f.stats.beats, start = performance.now();
+  while (f.stats.beats === before && performance.now() - start < 30000) await delay(50);
+  const took = performance.now() - start;
+  assert.ok(took > 15000 && took < 23000, `next heartbeat after ${took}ms`);
+  assert.equal(String(await roundtrip(fw.port, Buffer.from('ok'))), 'ok');
+  assert.equal(matching(f.notices, LOST).length, 1);
+});
+
+test('any other client keeps the fast heartbeat, with or without a forward', { timeout: 60000 }, async t => {
+  const f = await fixture(t);
+  const other = await f.raw();
+  await request(other, { type: 'capabilities', id: 'c' }, 'capabilities');
+  assert.ok(await beatsIn5s(f) >= 2);
+  const fw = await f.forward(await echoServer(t));
+  await established(fw.port);
+  assert.ok(await beatsIn5s(f) >= 2);
+  fw.stop();
+  assert.ok(await beatsIn5s(f) >= 2);
+});
+
+test('a client attaching next to a forward brings back the fast heartbeat', { timeout: 30000 }, async t => {
+  const f = await fixture(t);
+  await f.forward(await echoServer(t));
+  assert.equal(await beatsIn5s(f), 0);
+  await f.raw();
+  assert.ok(await beatsIn5s(f) >= 2);
+});
+
+test('a forward older than 1.6.1 stops counting as a watcher once it forwards something', { timeout: 30000 }, async t => {
+  const f = await fixture(t);
+  const port = await echoServer(t);
+  const old = await f.raw();
+  await request(old, { type: 'capabilities', id: 'c' }, 'capabilities');
+  assert.ok(await beatsIn5s(f) >= 2);
+  await request(old, { type: 'tcp-open', id: 'a', host: '127.0.0.1', port }, 'tcp-ready');
+  const reply = await request(old, { type: 'tcp-data', id: 'a', data: Buffer.from('hi').toString('base64') }, 'tcp-data');
+  assert.equal(String(Buffer.from(reply.data, 'base64')), 'hi');
+  assert.equal(await beatsIn5s(f), 0);
+});
+
+test('behind a relay without per-client status, forward works and the heartbeat stays fast', { timeout: 30000 }, async t => {
+  const f = await fixture(t, { legacyRelay: true });
+  const fw = await f.forward(await echoServer(t));
+  assert.equal(String(await roundtrip(fw.port, Buffer.from('ok'))), 'ok');
+  assert.ok(await beatsIn5s(f) >= 2);
 });
 
 test('waking from sleep probes at once', { timeout: 30000, skip: process.platform === 'win32' }, async t => {

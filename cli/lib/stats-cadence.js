@@ -13,7 +13,8 @@
 //
 // The daemon stays on the fast cadence for a grace period after the last
 // watcher leaves, so closing and reopening a terminal doesn't bounce between
-// cadences.
+// cadences. A client that turns out not to be watching at all (`switchboard
+// forward`) is taken back without one.
 function createStatsCadence({ fastMs = 2000, idleMs = 20000, graceMs = 60000 } = {}) {
   let watching = false;
   let leftAt = 0; // when the last watcher detached; 0 = never had one
@@ -23,11 +24,11 @@ function createStatsCadence({ fastMs = 2000, idleMs = 20000, graceMs = 60000 } =
     // Record whether anyone is attached. Returns true exactly when the
     // transition deserves an immediate fresh frame (idle → watched), so a
     // terminal that just opened isn't stuck with a stale idle-cadence reading.
-    setWatching(isWatching, now = Date.now()) {
+    setWatching(isWatching, now = Date.now(), grace = true) {
       if (isWatching === watching) return false;
       watching = isWatching;
       if (!isWatching) {
-        leftAt = now;
+        if (grace) leftAt = now;
         return false;
       }
       return true;

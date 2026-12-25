@@ -1561,12 +1561,23 @@ const statsCadence = createStatsCadence({
 });
 let legacyPeerOnline = false; // aggregated peer-status from pre-account-sessions relays
 function watchersAttached() {
-  return scopedSessions() ? browserClients.size > 0 : legacyPeerOnline;
+  return scopedSessions()
+    ? [...browserClients.values()].some((client) => !client.notWatching)
+    : legacyPeerOnline;
 }
 // Call after anything that changes who is attached. An idle → watched flip
 // sends a fresh frame at once so the client that just arrived sees live data.
 function noteWatchers() {
   if (statsCadence.setWatching(watchersAttached())) sendStats(true);
+}
+// `switchboard forward` stays attached for days with nobody looking at stats.
+// The relay announces it like any other client, so it counts as a watcher until
+// it says otherwise. (Legacy peer-status can't tell clients apart: no change.)
+function noteNotWatching(principal) {
+  const client = browserClients.get(principal?.clientId);
+  if (!client || client.notWatching) return;
+  client.notWatching = true;
+  statsCadence.setWatching(watchersAttached(), Date.now(), false);
 }
 // A TCP connection that opens but never completes the upgrade would otherwise
 // sit in CONNECTING with no deadline of its own.
@@ -1825,6 +1836,7 @@ function handleBrowserControl(principal, msg) {
 
   switch (msg.type) {
     case "capabilities":
+      if (msg.watch === false) noteNotWatching(principal);
       sendCtl({ type: "capabilities", id: msg.id, version: pkg.version, features: PROTOCOL_FEATURES });
       break;
     case "open": {
@@ -1875,6 +1887,8 @@ function handleBrowserControl(principal, msg) {
       break;
     }
     case "tcp-open":
+      noteNotWatching(principal); // a forward from before 1.6.1 doesn't say so itself
+      // falls through
     case "tcp-data":
     case "tcp-ack":
     case "tcp-end":

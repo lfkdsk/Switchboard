@@ -1158,7 +1158,8 @@ async function cmdForward(ctx, { target, specs }) {
       // The first dial keeps the usual short 5xx retries; afterwards the link's
       // own backoff takes over, and quietly.
       dial: (onFailure, first) => peerSocket(first ? ctx : { ...ctx, handshakeRetryDelays: [] }, node.machine_id, onFailure),
-      check: (ws) => requireCapabilities(ws, (m) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(m)); },
+      // watch: false — keep the target on its idle heartbeat (older daemons ignore it).
+      check: (ws) => requireCapabilities(ws, (m) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify({ ...m, watch: false })); },
         ["tcp-v1"], "TCP forwarding"),
       isBusy: () => connections.size > 0,
       hasWaiting: () => waiting.size > 0,
