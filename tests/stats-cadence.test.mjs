@@ -53,6 +53,20 @@ test("grace keeps the fast cadence briefly after the last watcher leaves", () =>
   assert.equal(c.shouldSend(T0 + 81000), true, "idle cadence resumes");
 });
 
+test("a client that turns out not to be watching leaves no grace period behind", () => {
+  const c = createStatsCadence(OPTS);
+  c.setWatching(true, T0);
+  assert.equal(c.setWatching(false, T0 + 50, false), false, "still never flushes");
+  assert.equal(c.fast(T0 + 50), false, "idle at once");
+  // It must not cut short the grace period of a real watcher before it, either.
+  c.setWatching(true, T0 + 1000);
+  c.setWatching(false, T0 + 2000);
+  c.setWatching(true, T0 + 3000);
+  c.setWatching(false, T0 + 3050, false);
+  assert.equal(c.fast(T0 + 61000), true);
+  assert.equal(c.fast(T0 + 62000), false);
+});
+
 test("a forced send resets the clock for the next tick", () => {
   const c = createStatsCadence(OPTS);
   c.shouldSend(T0);
