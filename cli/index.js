@@ -2252,6 +2252,8 @@ function startExec(msg, principal = null) {
 
   let cwd = msg.cwd ? String(msg.cwd) : os.homedir();
   if (cwd === "~" || cwd.startsWith("~/")) cwd = path.join(os.homedir(), cwd.slice(1));
+  // Not from wherever the daemon happened to be started.
+  cwd = path.resolve(os.homedir(), cwd);
   let selectedShell = msg.shell ? String(msg.shell) : SHELL;
   // An absent flag preserves the behaviour expected by older clients. New
   // clients send false explicitly, so --login is an actual per-command choice.

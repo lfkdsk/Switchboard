@@ -230,3 +230,10 @@ test("a slow target is not reported as too old", async (t) => {
     assert.doesNotMatch(r.stderr, /daemon is too old|需要/);
   }
 });
+
+test("exec resolves a relative --cwd from the target's home", async (t) => {
+  const f = await cliRelay(t); // the daemon itself runs in f.base, not in home
+  fs.mkdirSync(path.join(f.home, "project"));
+  const r = await f.exec(["--cwd", "project", "pwd"]).done;
+  assert.equal(r.stdout.toString().trim(), path.join(f.home, "project"), r.stderr);
+});
