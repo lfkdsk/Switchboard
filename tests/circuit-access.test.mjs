@@ -47,3 +47,15 @@ test('a revoke that lands while an upgrade is in flight still wins', { timeout: 
   assert.equal(fromBrowser(daemon, 'exec').length, 0);
   assert.equal(guest.status, 403);
 });
+
+test('a daemon that comes back with peer access off drops the peers already connected', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t);
+  await relay.daemon('owner');
+  const peer = await relay.peer('owner'), browser = await relay.browser('owner');
+  const daemon = await relay.daemon('owner', { peer: false });
+  assert.equal((await relay.peer('owner')).status, 403);
+  await tryExec(peer);
+  assert.equal(fromBrowser(daemon, 'exec').length, 0);
+  await tryExec(browser);
+  assert.equal(fromBrowser(daemon, 'exec').length, 1, 'the browser terminal is unaffected');
+});

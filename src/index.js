@@ -192,8 +192,10 @@ async function disconnectGrantedAccount(env, machineId, accountId) {
   return 0;
 }
 
-function withBrowserAccess(request, accountId, access) {
+function withBrowserAccess(request, accountId, access, peer = false) {
   const r = new Request(request);
+  if (peer) r.headers.set("x-switchboard-peer", "1");
+  else r.headers.delete("x-switchboard-peer");
   r.headers.set("x-switchboard-account", accountId);
   r.headers.set("x-switchboard-access", access.via);
   if (access.expiresAt != null) r.headers.set("x-switchboard-expires", String(access.expiresAt));
@@ -243,7 +245,7 @@ async function routeWebSocket(request, env, url) {
           { status: 403 },
         );
       }
-      request = withBrowserAccess(request, s.id, target);
+      request = withBrowserAccess(request, s.id, target, !!peer);
     }
     return env.CIRCUIT.get(env.CIRCUIT.idFromName("m:" + machineId)).fetch(request);
   }

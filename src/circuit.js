@@ -118,6 +118,9 @@ export class Circuit extends DurableObject {
       if (machineId) {
         const ownerId = request.headers.get("x-switchboard-account");
         this.revokeBrowsers((a) => a.accessVia === "owner" && a.accountId !== ownerId);
+        // Peer access is the host's choice, restated on every connect. Sockets
+        // admitted under the previous answer do not get to keep it.
+        if (url.searchParams.get("peer") !== "1") this.revokeBrowsers((a) => a.peer);
       }
     }
 
@@ -131,6 +134,7 @@ export class Circuit extends DurableObject {
       clientId: role === "browser" ? crypto.randomUUID() : null,
       accountId: request.headers.get("x-switchboard-account") || null,
       accessVia: request.headers.get("x-switchboard-access") || null,
+      peer: request.headers.get("x-switchboard-peer") === "1",
       expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
       accountSessions,
       protocolNonce,
