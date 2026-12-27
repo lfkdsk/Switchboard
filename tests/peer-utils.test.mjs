@@ -232,7 +232,7 @@ test("an old target that ignores capability messages fails after the short compa
   const started = Date.now();
   await assert.rejects(
     peer.cmdCopy(fakeContext(), { source: "target:/tmp/source.bin", destination: path.join(dir, "copy.bin") }),
-    /too old for file copy; update Switchboard/,
+    /did not answer within 2s .* file copy[^]*may be too old to answer; update it/,
   );
   assert.ok(Date.now() - started >= 1900);
   assert.ok(Date.now() - started < 3000);

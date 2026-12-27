@@ -214,3 +214,19 @@ test("a very long --timeout does not fire at once", async (t) => {
   assert.equal(r.code, 0, r.stderr);
   assert.equal(r.stdout.toString(), "done\n");
 });
+
+test("a slow target is not reported as too old", async (t) => {
+  const f = await cliRelay(t);
+  f.state.toDaemon = (m) => m?.type !== "capabilities";
+  const source = path.join(f.base, "src");
+  fs.writeFileSync(source, "x");
+  const [cp, jobs, forward] = await Promise.all([
+    f.cp(source, "test:x").done, f.client(["jobs", "test"]).done,
+    f.client(["forward", "test", "18999:1"]).done,
+  ]);
+  for (const r of [cp, jobs, forward]) {
+    assert.notEqual(r.code, 0);
+    assert.match(r.stderr, /did not answer/);
+    assert.doesNotMatch(r.stderr, /daemon is too old|需要/);
+  }
+});

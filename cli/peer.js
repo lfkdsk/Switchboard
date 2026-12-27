@@ -1134,7 +1134,11 @@ function requireCapabilities(ws, send, required, purpose) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       cleanup();
-      reject(new Error(required.includes("tcp-v1") ? VERSION_ERROR : `Target daemon is too old for ${purpose}; update Switchboard on the target machine.`));
+      // Silence is ambiguous: only very old daemons never answer, but a busy
+      // machine or a slow link looks the same from here.
+      reject(new Error(`Target did not answer within ${CAPABILITY_TIMEOUT_MS / 1000}s when asked whether it supports ${purpose}.\n` +
+        "It may be busy or on a slow link; try again. If this keeps happening, its Switchboard\n" +
+        "may be too old to answer; update it on the target machine."));
     }, CAPABILITY_TIMEOUT_MS);
     const onMessage = (data, isBinary) => {
       if (isBinary) return;
