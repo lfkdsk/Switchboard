@@ -217,3 +217,13 @@ test("the dashboard stops claiming online once the relay is unreachable", () => 
     await page.waitForSelector(".machine .dot.on", { timeout: 5000 });
   });
 });
+
+test("the history panel does not follow the user to another machine", () => withHost(
+  { api: signedIn(() => [machine()]), onMessage: historyHost() }, async (host, open) => {
+    host.sessions.set("A", { startedAt: 1, offset: 0 });
+    const page = await open("/?machine=m1"); await connected(page);
+    await until(async () => (await tabs(page)) === 1, "tab");
+    await page.click("#btnHistory"); await page.waitForFunction(() => /lines/.test(document.querySelector("#historyStatus").textContent));
+    await page.click("#backBtn"); await page.click(".open-shell"); await connected(page);
+    assert.equal(await page.isVisible("#historyPanel"), false);
+  }));

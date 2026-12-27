@@ -878,6 +878,8 @@
     function disposeShells() {
       for (const sh of shells.values()) { try { sh.term.dispose(); } catch {} sh.host.remove(); sh.tab.remove(); }
       shells.clear(); activeSid = null;
+      $("historyPanel").hidden = true;
+      historyView.lines = []; renderHistoryRows();
     }
 
     function openTerminal(c) {
