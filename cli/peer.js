@@ -1022,7 +1022,10 @@ async function cmdShell(ctx, opts) {
 
   const restore = () => {
     if (raw) { try { process.stdin.setRawMode(false); } catch {} raw = false; }
-    try { process.stdin.pause(); } catch {}
+    // Ctrl-] arrives through stdin's own "data" event, and a pipe paused from
+    // in there goes on being read: without the unref, a caller that keeps the
+    // pipe open would keep a detached client from exiting.
+    try { process.stdin.pause(); process.stdin.unref?.(); } catch {}
   };
   const leave = (msg, code = 0) => {
     restore();

@@ -324,3 +324,13 @@ test("a relay that never completes the handshake does not hang the client", asyn
   assert.deepEqual(results.map((r) => r?.code ?? "still waiting"), [255, 1, 1]);
   for (const r of results) assert.match(r.stderr, /handshake has timed out/);
 });
+
+test("shell detaches on Ctrl-] when its input is a pipe", async (t) => {
+  const f = await cliRelay(t);
+  const child = f.client(["shell", "test"]); // stdin stays open, as under a harness
+  await until(() => f.log().includes("shell started"), "shell");
+  child.stdin.write(Buffer.from([0x1d]));
+  const r = await Promise.race([child.done, delay(4000).then(() => null)]);
+  assert.equal(r?.code, 0, "still attached");
+  assert.match(r.stdout.toString(), /\[detached\]/);
+});
