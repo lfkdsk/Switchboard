@@ -34,6 +34,8 @@ const { bridge, parseSpec, LOOPBACK, VERSION_ERROR } = require("./lib/tcp-forwar
 const CAPABILITY_TIMEOUT_MS = 2000;
 const PROGRESS_MIN_BYTES = 1024 * 1024;
 const WS_OPEN = 1;
+const LINK_CHECK_MS = 10000;
+const LINK_MAX_UNANSWERED = 3;
 
 // ---- talking to the relay ------------------------------------------------
 async function fetchNodes(ctx) {
@@ -72,6 +74,31 @@ async function fetchNodes(ctx) {
 function hangUp(ws) {
   try { ws.close(); } catch {}
   setTimeout(() => { try { ws.terminate(); } catch {} }, 500).unref();
+}
+
+// After the laptop slept or changed networks a TCP connection can be dead
+// without either end having closed it; a command that only listens would then
+// wait for ever. The relay edge answers a bare "ping" (as it does for the
+// daemon), so give up once several in a row went unanswered. Checks are counted
+// rather than timed: waking up must not condemn a link that is still fine. An
+// upload draining over a slow uplink counts as life too.
+function watchLink(ctx, ws, onDead) {
+  let unanswered = 0;
+  let buffered = 0;
+  ws.on("message", () => { unanswered = 0; });
+  const timer = setInterval(() => {
+    if (ws.readyState !== WS_OPEN) return;
+    if (ws.bufferedAmount < buffered) unanswered = 0;
+    buffered = ws.bufferedAmount;
+    if (unanswered >= LINK_MAX_UNANSWERED) {
+      clearInterval(timer);
+      onDead("the relay link stopped responding");
+      return;
+    }
+    unanswered++;
+    ws.send("ping");
+  }, ctx.linkCheckMs || LINK_CHECK_MS);
+  timer.unref();
 }
 
 // A relay upgrade can fail with a 5xx for a few seconds while the machine's
@@ -377,6 +404,7 @@ async function cmdExec(ctx, opts) {
     send({ type: "exec-kill", id, signal: "SIGINT" });
   });
   ws.on("error", () => { if (!finished && !timingOut) finish(255); });
+  watchLink(ctx, ws, (reason) => { if (!timingOut) finish(255, `\nConnection lost before the command finished: ${reason}.`); });
 }
 
 // ---- switchboard cp ------------------------------------------------------
@@ -483,6 +511,7 @@ async function downloadFile(ctx, node, spec) {
       } catch (e) { await done(e); }
     });
     ws.on("close", () => { if (!settled) void done(new Error("connection closed before the download finished")); });
+    watchLink(ctx, ws, (reason) => void done(new Error(`connection lost before the download finished: ${reason}`)));
   });
 }
 
@@ -571,6 +600,7 @@ async function uploadFile(ctx, node, spec) {
       }
     });
     ws.on("close", () => { if (!settled) done(new Error("connection closed before the upload finished")); });
+    watchLink(ctx, ws, (reason) => done(new Error(`connection lost before the upload finished: ${reason}`)));
   });
 }
 
@@ -1058,6 +1088,7 @@ async function cmdShell(ctx, opts) {
   });
 
   ws.on("close", () => { restore(); process.exit(process.exitCode || 0); });
+  watchLink(ctx, ws, (reason) => leave(`[connection to ${name} lost: ${reason}]`, 255));
   process.on("exit", restore);
 }
 

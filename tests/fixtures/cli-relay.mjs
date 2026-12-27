@@ -123,7 +123,8 @@ export async function cliRelay(t, { env: extraEnv = {} } = {}) {
     await stopPtyHolders({ rootDir: path.join(home, ".switchboard/sessions"), scope: "test-node", timeout: 1500 }).catch(() => {});
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
-    fs.rmSync(base, { recursive: true, force: true });
+    // A shell holder may still be writing its last records on the way out.
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
   });
   await until(() => state.connections, `daemon to connect\n${log}`);
 
@@ -149,6 +150,21 @@ export async function cliRelay(t, { env: extraEnv = {} } = {}) {
     cp(source, destination) {
       const child = this.client(["cp", source, destination]);
       child.stdin.end();
+      return child;
+    },
+    /** Call one peer command directly, with context overrides the CLI has no flag for. */
+    peer(command, options, overrides) {
+      const ctx = { server: url, agentToken: "test-token", machineId: "caller", ...overrides };
+      const code = `require(${JSON.stringify(path.resolve(cli, "../peer.js"))})[${JSON.stringify(command)}]` +
+        `(${JSON.stringify(ctx)}, ${JSON.stringify(options)}).catch((e) => { console.error(e.message); process.exit(1); })`;
+      const child = spawn(process.execPath, ["-e", code], { cwd: base, env, stdio: "pipe" });
+      children.add(child);
+      child.exited = new Promise((resolve) => child.on("close", (code, signal) => { children.delete(child); resolve({ code, signal }); }));
+      const err = [];
+      child.stderr.on("data", (d) => err.push(d));
+      child.stdout.on("data", () => {});
+      child.text = () => Buffer.concat(err).toString();
+      child.done = child.exited.then((result) => ({ ...result, stderr: child.text() }));
       return child;
     },
     async raw() {

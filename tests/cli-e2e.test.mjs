@@ -74,3 +74,28 @@ test("cp upload refuses to replace something that is not a regular file", async 
   assert.equal(r.code, 1);
   assert.match(r.stderr, /not a regular file/);
 });
+
+test("exec, shell and cp notice a link that died without closing", async (t) => {
+  const f = await cliRelay(t);
+  fs.writeFileSync(path.join(f.home, "big"), crypto.randomBytes(2_000_000));
+  fs.writeFileSync(path.join(f.base, "up"), crypto.randomBytes(2_000_000));
+  const fast = { linkCheckMs: 100 };
+  let dead = false, chunks = 0, acks = 0;
+  // Like waking from sleep: every socket still looks open, but nothing arrives.
+  f.state.toClient = (m) => !dead && m?.type !== "dl-end" && !(m?.type === "dl-chunk" && ++chunks > 3) &&
+    !(m?.type === "exec-stdin-ready" && ++acks > 3);
+  const clients = [
+    f.peer("cmdExec", { target: "test", command: "sleep 30" }, fast),
+    f.peer("cmdShell", { target: "test" }, fast),
+    f.peer("cmdCopy", { source: "test:big", destination: path.join(f.base, "copy") }, fast),
+    f.peer("cmdCopy", { source: path.join(f.base, "up"), destination: "test:copy" }, fast),
+  ];
+  await until(() => f.log().includes("sleep 30") && f.log().includes("shell started") && chunks > 3 && acks > 3, "clients");
+  await delay(700); // several checks answered: a quiet but healthy link is left alone
+  for (const c of clients) assert.equal(c.exitCode, null, c.text());
+  dead = true;
+  const results = await Promise.all(clients.map((c) => Promise.race([c.done, delay(5000).then(() => null)])));
+  assert.deepEqual(results.map((r) => r?.code ?? "still waiting"), [255, 255, 1, 1]);
+  assert.match(results[0].stderr, /stopped responding/);
+  assert.deepEqual(leftovers(f.base), []);
+});
