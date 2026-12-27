@@ -65,16 +65,18 @@ export class Circuit extends DurableObject {
     // either lands before the query and is absent, or runs after acceptance and
     // notifies the newly accepted daemon. It cannot be missed between the two.
     if (accountSessions) {
-      try {
-        activeGrants = await this.ctx.blockConcurrencyWhile(() => activeGrantSnapshot(
-          this.env, machineId, request.headers.get("x-switchboard-account"), Date.now(),
-        ));
-      } catch {
+      // Catch inside the block: a rejection that escapes blockConcurrencyWhile
+      // makes the runtime reset the object and drop every socket on it.
+      const snapshot = await this.ctx.blockConcurrencyWhile(() => activeGrantSnapshot(
+        this.env, machineId, request.headers.get("x-switchboard-account"), Date.now(),
+      ).then((grants) => ({ grants }), (error) => ({ error })));
+      if (snapshot.error) {
         return new Response(
           "Could not build a complete active-grant snapshot; the existing daemon was left running.\n",
           { status: 503 },
         );
       }
+      activeGrants = snapshot.grants;
       if (!activeGrants) return new Response("machine ownership changed\n", { status: 403 });
     }
 
