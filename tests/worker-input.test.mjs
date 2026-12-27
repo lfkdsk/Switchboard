@@ -26,3 +26,14 @@ test('a completed CLI login cannot be rebound to a second account', { timeout: 3
   const { results } = await relay.db.prepare('SELECT token_hash,account_id FROM agent_tokens').all();
   assert.deepEqual(results, [{ token_hash: await hash(agentToken), account_id: 'owner' }]);
 });
+
+test('a CLI login expires after ten minutes even if nobody starts another', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t);
+  const start = async (state) => relay.post('/cli/start', { state, verifier_hash: await hash('cli') });
+  await start('one');
+  await start('two');
+  assert.equal((await relay.post('/cli/complete', { state: 'two' }, 'owner')).status, 200);
+  await relay.run('UPDATE cli_logins SET created_at=?', Date.now() - 600001);
+  assert.equal((await relay.post('/cli/complete', { state: 'one' }, 'owner')).status, 404);
+  assert.equal((await poll(relay, 'two', 'cli')).status, 'unknown');
+});

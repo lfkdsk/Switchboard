@@ -351,8 +351,9 @@ export async function activeGrantSnapshot(env, machineId, ownerId, now = Date.no
 }
 
 // ---- CLI-login handshake (PKCE-like) -------------------------------------
+const CLI_LOGIN_TTL_MS = 600000;
 export async function cliStart(env, state, verifierHash) {
-  await env.DB.prepare("DELETE FROM cli_logins WHERE created_at < ?").bind(Date.now() - 600000).run();
+  await env.DB.prepare("DELETE FROM cli_logins WHERE created_at < ?").bind(Date.now() - CLI_LOGIN_TTL_MS).run();
   // The state travels in the browser URL, so knowing it must not be enough to
   // swap in another verifier and collect the agent token.
   const inserted = await env.DB.prepare(
@@ -362,7 +363,8 @@ export async function cliStart(env, state, verifierHash) {
 }
 // Called by the signed-in browser page; mints the agent token for `state`.
 export async function cliComplete(env, state, account) {
-  const row = await env.DB.prepare("SELECT status, account_id FROM cli_logins WHERE state=?").bind(state).first();
+  const row = await env.DB.prepare("SELECT status, account_id FROM cli_logins WHERE state=? AND created_at>=?")
+    .bind(state, Date.now() - CLI_LOGIN_TTL_MS).first();
   if (!row) return false;
   // Reloading the page is harmless, but a second account must not take over a
   // login that is waiting to be collected.
@@ -382,8 +384,8 @@ export async function cliComplete(env, state, account) {
 // Called by the CLI; returns the agent token exactly once, gated by the verifier.
 export async function cliPoll(env, state, verifier) {
   const row = await env.DB.prepare(
-    "SELECT verifier_hash, status, agent_token, account_login FROM cli_logins WHERE state=?",
-  ).bind(state).first();
+    "SELECT verifier_hash, status, agent_token, account_login FROM cli_logins WHERE state=? AND created_at>=?",
+  ).bind(state, Date.now() - CLI_LOGIN_TTL_MS).first();
   if (!row) return { status: "unknown" };
   if (row.status !== "ready") return { status: "pending" };
   if ((await sha256hex(verifier)) !== row.verifier_hash) return { status: "denied" };
