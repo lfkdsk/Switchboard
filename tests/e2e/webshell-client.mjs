@@ -227,3 +227,15 @@ test("the history panel does not follow the user to another machine", () => with
     await page.click("#backBtn"); await page.click(".open-shell"); await connected(page);
     assert.equal(await page.isVisible("#historyPanel"), false);
   }));
+
+test("confirming an IME composition with Enter does not submit", () => withHost(
+  { api: { ...signedIn(() => [machine()]), "/api/share-codes/redeem": () => ({ status: 404, json: { error: "invalid" } }) } }, async (host, open) => {
+    const page = await open("/");
+    await page.waitForSelector(".machine");
+    await page.fill("#shareCodeInput", "ABCD");
+    await page.evaluate(() => document.querySelector("#shareCodeInput").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, isComposing: true, bubbles: true })));
+    await delay(200);
+    assert.equal(host.requests.filter((r) => r.path === "/api/share-codes/redeem").length, 0);
+    await page.press("#shareCodeInput", "Enter");
+    await until(() => host.requests.some((r) => r.path === "/api/share-codes/redeem"), "redeem");
+  }));

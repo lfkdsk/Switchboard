@@ -307,6 +307,9 @@
       if (name !== "dashboard" && dashTimer) { clearInterval(dashTimer); dashTimer = null; }
     }
 
+    // Enter that confirms an input-method composition is not a submit; Safari
+    // clears isComposing by then and only keyCode 229 gives it away.
+    const isEnter = (event) => event.key === "Enter" && !event.isComposing && event.keyCode !== 229;
     $("brand").onclick = () => { closeTerminal(); if (session) goDashboard(); else showView("landing"); };
     $("githubBtn").onclick = () => { location.href = "/auth/login"; };
     $("signOutBtn").onclick = async () => { await api("/auth/logout", { method: "POST" }); session = null; cleanUrl(); showView("landing"); };
@@ -321,14 +324,14 @@
       try { await navigator.clipboard.writeText($("connectorTokenValue").textContent); $("copyConnectorTokenBtn").textContent = "Copied"; }
       catch { $("copyConnectorTokenBtn").textContent = "Select and copy above"; }
     };
-    $("shareCodeInput").addEventListener("keydown", (event) => { if (event.key === "Enter") redeemShareCode(); });
+    $("shareCodeInput").addEventListener("keydown", (event) => { if (isEnter(event)) redeemShareCode(); });
     $("backBtn").onclick = () => { closeTerminal(); goDashboard(); };
     $("tokenBtn").onclick = () => {
       const t = $("tokenInput").value.trim();
       if (t.length < 24) { $("landingErr").textContent = "Token must be at least 24 characters."; return; }
       openTerminal({ mode: "token", token: t });
     };
-    $("tokenInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("tokenBtn").click(); });
+    $("tokenInput").addEventListener("keydown", (e) => { if (isEnter(e)) $("tokenBtn").click(); });
     function cleanUrl() { history.replaceState(null, "", location.pathname); }
 
     // ---- init / OAuth return ----------------------------------------------
