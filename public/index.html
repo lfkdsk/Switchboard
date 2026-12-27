@@ -307,7 +307,7 @@
       if (name !== "dashboard" && dashTimer) { clearInterval(dashTimer); dashTimer = null; }
     }
 
-    $("brand").onclick = () => { if (session) goDashboard(); else showView("landing"); };
+    $("brand").onclick = () => { closeTerminal(); if (session) goDashboard(); else showView("landing"); };
     $("githubBtn").onclick = () => { location.href = "/auth/login"; };
     $("signOutBtn").onclick = async () => { await api("/auth/logout", { method: "POST" }); session = null; cleanUrl(); showView("landing"); };
     $("refreshBtn").addEventListener("click", () => void renderApps());

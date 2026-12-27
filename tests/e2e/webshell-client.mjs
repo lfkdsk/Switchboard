@@ -177,3 +177,14 @@ test("reopening history on another tab does not mix two shells", () => withHost(
   const count = async (q) => { await page.fill("#historySearch", q); return Number((await page.textContent("#historyStatus")).match(/(\d+) matches/)[1]); };
   assert.equal(await count("A-line"), 0); assert.ok(await count("B-line") > 1000);
 }));
+
+test("leaving through the brand link closes the terminal connection", () => withHost(
+  { api: signedIn(() => [machine()]) }, async (host, open) => {
+    const page = await open("/?machine=m1"); await connected(page);
+    await page.click("#brand");
+    await page.waitForSelector("#view-dashboard.active");
+    host.send({ type: "stats", host: "box", cpu: 0.1 });
+    await delay(300);
+    assert.equal(await page.isVisible("#stats"), false, "host stats leaked onto the dashboard");
+    await until(() => host.sockets.length === 0, "socket close");
+  }));
