@@ -82,7 +82,8 @@ edit `~/.config/systemd/user/switchboard.service` and restart it.
 
 `switchboard login` prints a URL and polls until you authorize it. The URL is
 just a `state` code, so **you can open it on any device** — phone, desktop,
-whatever is nearest — which saves switching the Deck to desktop mode.
+whatever is nearest — which saves switching the Deck to desktop mode. Check that
+the page shows the same short code as the Deck's terminal before you approve.
 
 The agent token it mints is bound to your *account*, not to the machine; the
 machine id is generated client-side. So on a box whose network is unreliable you

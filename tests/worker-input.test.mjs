@@ -10,7 +10,7 @@ test('a CLI login state cannot be re-registered with another verifier', { timeou
   const relay = await startRelay(t);
   await relay.post('/cli/start', { state: 'seen-in-url', verifier_hash: await hash('cli') });
   assert.equal((await relay.post('/cli/start', { state: 'seen-in-url', verifier_hash: await hash('thief') })).status, 409);
-  assert.equal((await relay.post('/cli/complete', { state: 'seen-in-url' }, 'owner')).status, 200);
+  assert.equal((await relay.cliAnswer('seen-in-url', 'owner')).status, 200);
   assert.equal((await poll(relay, 'seen-in-url', 'thief')).status, 'denied');
   assert.equal((await poll(relay, 'seen-in-url', 'cli')).status, 'ready');
 });
@@ -18,9 +18,11 @@ test('a CLI login state cannot be re-registered with another verifier', { timeou
 test('a completed CLI login cannot be rebound to a second account', { timeout: 30000 }, async (t) => {
   const relay = await startRelay(t);
   await relay.post('/cli/start', { state: 'once', verifier_hash: await hash('cli') });
-  assert.equal((await relay.post('/cli/complete', { state: 'once' }, 'owner')).status, 200);
-  assert.equal((await relay.post('/cli/complete', { state: 'once' }, 'mallory')).status, 404);
-  assert.equal((await relay.post('/cli/complete', { state: 'once' }, 'owner')).status, 200, 'reloading the page is harmless');
+  const page = async (account) => new Response(await (await relay.cliPage('once', account)).text());
+  const [first, again, other] = [await page('owner'), await page('owner'), await page('mallory')];
+  assert.equal((await relay.cliAnswer('once', 'owner', 'allow', first)).status, 200);
+  assert.equal((await relay.cliAnswer('once', 'mallory', 'allow', other)).status, 404);
+  assert.equal((await relay.cliAnswer('once', 'owner', 'allow', again)).status, 200, 'resubmitting the page is harmless');
   const { agentToken, login } = await poll(relay, 'once', 'cli');
   assert.equal(login, 'owner');
   const { results } = await relay.db.prepare('SELECT token_hash,account_id FROM agent_tokens').all();
@@ -32,9 +34,10 @@ test('a CLI login expires after ten minutes even if nobody starts another', { ti
   const start = async (state) => relay.post('/cli/start', { state, verifier_hash: await hash('cli') });
   await start('one');
   await start('two');
-  assert.equal((await relay.post('/cli/complete', { state: 'two' }, 'owner')).status, 200);
+  assert.equal((await relay.cliAnswer('two', 'owner')).status, 200);
+  const page = new Response(await (await relay.cliPage('one', 'owner')).text());
   await relay.run('UPDATE cli_logins SET created_at=?', Date.now() - 600001);
-  assert.equal((await relay.post('/cli/complete', { state: 'one' }, 'owner')).status, 404);
+  assert.equal((await relay.cliAnswer('one', 'owner', 'allow', page)).status, 404);
   assert.equal((await poll(relay, 'two', 'cli')).status, 'unknown');
 });
 
@@ -54,7 +57,7 @@ test('dashboard JSON endpoints bound the body and reject wrong types', { timeout
   assert.equal((await relay.post('/auth/session', big)).status, 413);
   assert.equal((await relay.db.prepare('SELECT count(*) AS n FROM cli_logins').first()).n, 0);
   for (const [path, body, account] of [
-    ['/auth/session', null], ['/cli/start', { state: {}, verifier_hash: 'x' }], ['/cli/complete', { state: {} }, 'owner'],
+    ['/auth/session', null], ['/cli/start', { state: {}, verifier_hash: 'x' }],
     ['/api/machines/delete', { machine_id: {} }, 'owner'], ['/api/share-codes', { machine_id: [] }, 'owner'],
     ['/api/share-codes/redeem', { code: { toString: 1, valueOf: 1 } }, 'owner'],
     ['/api/machines/revoke', { machine_id: 'node', grantee_id: { toString: 1, valueOf: 1 } }, 'owner'],

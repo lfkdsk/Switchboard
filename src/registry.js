@@ -183,8 +183,8 @@ const SHARE_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SHARE_CODE_LENGTH = 20; // 100 bits; compact enough to copy, infeasible to guess
 const SHARE_CODE_TTL_MS = 10 * 60 * 1000;
 
-function newShareCode() {
-  const bytes = crypto.getRandomValues(new Uint8Array(SHARE_CODE_LENGTH));
+function newShareCode(length = SHARE_CODE_LENGTH) {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
   return [...bytes].map((b) => SHARE_CODE_ALPHABET[b & 31]).join("");
 }
 function normalizeShareCode(code) {
@@ -354,23 +354,36 @@ export async function activeGrantSnapshot(env, machineId, ownerId, now = Date.no
 
 // ---- CLI-login handshake (PKCE-like) -------------------------------------
 const CLI_LOGIN_TTL_MS = 600000;
-export async function cliStart(env, state, verifierHash) {
+// Returns null when `state` is taken. `showCode` means the CLI will print the
+// returned code for the person approving it to compare.
+export async function cliStart(env, state, verifierHash, showCode = false) {
   await env.DB.prepare("DELETE FROM cli_logins WHERE created_at < ?").bind(Date.now() - CLI_LOGIN_TTL_MS).run();
+  const code = showCode ? formatShareCode(newShareCode(8)) : null;
   // The state travels in the browser URL, so knowing it must not be enough to
   // swap in another verifier and collect the agent token.
   const inserted = await env.DB.prepare(
-    "INSERT OR IGNORE INTO cli_logins (state, verifier_hash, status, created_at) VALUES (?,?, 'pending', ?)",
-  ).bind(state, verifierHash, Date.now()).run();
-  return changed(inserted) === 1;
+    "INSERT OR IGNORE INTO cli_logins (state, verifier_hash, status, created_at, user_code) VALUES (?,?, 'pending', ?, ?)",
+  ).bind(state, verifierHash, Date.now(), code).run();
+  return changed(inserted) === 1 ? { code } : null;
 }
-// Called by the signed-in browser page; mints the agent token for `state`.
+// The unanswered login a browser is being asked about, or null.
+export function pendingCliLogin(env, state) {
+  return env.DB.prepare("SELECT state, user_code FROM cli_logins WHERE state=? AND status='pending' AND created_at>=?")
+    .bind(state, Date.now() - CLI_LOGIN_TTL_MS).first();
+}
+export async function cliDeny(env, state) {
+  const denied = await env.DB.prepare("UPDATE cli_logins SET status='denied' WHERE state=? AND status='pending' AND created_at>=?")
+    .bind(state, Date.now() - CLI_LOGIN_TTL_MS).run();
+  return changed(denied) === 1;
+}
+// Called once the signed-in person approves; mints the agent token for `state`.
 export async function cliComplete(env, state, account) {
   const row = await env.DB.prepare("SELECT status, account_id FROM cli_logins WHERE state=? AND created_at>=?")
     .bind(state, Date.now() - CLI_LOGIN_TTL_MS).first();
   if (!row) return false;
-  // Reloading the page is harmless, but a second account must not take over a
+  // Resubmitting the approval is harmless, but a second account must not take over a
   // login that is waiting to be collected.
-  if (row.status !== "pending") return row.account_id === account.id;
+  if (row.status !== "pending") return row.status === "ready" && row.account_id === account.id;
   const agentToken = randHex(32);
   const results = await env.DB.batch([
     env.DB.prepare(
@@ -389,7 +402,7 @@ export async function cliPoll(env, state, verifier) {
     "SELECT verifier_hash, status, agent_token, account_login FROM cli_logins WHERE state=? AND created_at>=?",
   ).bind(state, Date.now() - CLI_LOGIN_TTL_MS).first();
   if (!row) return { status: "unknown" };
-  if (row.status !== "ready") return { status: "pending" };
+  if (row.status !== "ready") return { status: row.status };
   if ((await sha256hex(verifier)) !== row.verifier_hash) return { status: "denied" };
   await env.DB.prepare("DELETE FROM cli_logins WHERE state=?").bind(state).run();
   return { status: "ready", agentToken: row.agent_token, login: row.account_login };

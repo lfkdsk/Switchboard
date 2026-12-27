@@ -11,7 +11,7 @@ export async function hash(value) {
 }
 const random = () => [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join('');
 const fail = (code, status = 400) => { throw Object.assign(new Error(code), { status }); };
-const escape = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const escape = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const reply = (data, status = 200) => json(data, status, { 'cache-control': 'no-store' });
 async function body(request) {
   const reader = request.body?.getReader();
@@ -31,7 +31,7 @@ async function body(request) {
   catch { fail('bad_json'); }
 }
 // The consent form is a handful of short fields.
-async function form(request) {
+export async function form(request) {
   const reader = request.body?.getReader(), chunks = [];
   let size = 0;
   while (reader) {

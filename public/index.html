@@ -269,14 +269,6 @@
     </div>
   </div>
 
-  <!-- CLI AUTHORIZED -->
-  <div class="view center" id="view-cli">
-    <div class="card" style="text-align:center">
-      <h1 id="cliMsg">Authorizing…</h1>
-      <p id="cliSub" class="muted"></p>
-    </div>
-  </div>
-
   <div id="drop">Drop files to upload</div>
   <div id="toasts"></div>
 
@@ -343,7 +335,7 @@
         session = await r.json();
         if (state.startsWith("app:")) { location.href = "/app-login?state=" + encodeURIComponent(state.slice(4)); return; }
         if (state.startsWith("oauth:")) { location.href = "/oauth/authorize?request_id=" + encodeURIComponent(state.slice(6)); return; }
-        if (state.startsWith("cli:")) return completeCli(state.slice(4));
+        if (state.startsWith("cli:")) { location.href = "/cli-login?state=" + encodeURIComponent(state.slice(4)); return; }
         return goDashboard();
       }
       if (hash.get("oauth_error")) { showView("landing"); $("landingErr").textContent = "GitHub: " + hash.get("oauth_error"); history.replaceState(null, "", location.pathname); return; }
@@ -369,12 +361,6 @@
         showView("landing"); $("landingErr").textContent = "Sign in to open this machine."; return;
       }
       return session ? goDashboard() : showView("landing");
-    }
-    async function completeCli(state) {
-      showView("cli"); $("cliMsg").textContent = "Authorizing the CLI…";
-      const r = await api("/cli/complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state }) });
-      if (r.ok) { $("cliMsg").textContent = "✓ CLI authorized"; $("cliSub").textContent = "Return to your terminal — it will continue automatically."; }
-      else { $("cliMsg").textContent = "Authorization failed"; $("cliSub").textContent = "The login link may have expired. Run `switchboard login` again."; }
     }
 
     // ---- dashboard ---------------------------------------------------------

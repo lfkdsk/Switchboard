@@ -16,12 +16,13 @@
 
 import { handleApp } from "./app-api.js";
 import { handleMcp } from "./mcp.js";
+import { cliLoginAnswer, cliLoginPage } from "./cli-login.js";
 import { handleOAuth } from "./oauth.js";
 import { Circuit } from "./circuit.js";
 import { guardUpgrade } from "./upgrade-guard.js";
 import { handleLogin, handleSession, handleDevSession, handleLogout, getSession, json, readFields } from "./auth.js";
 import {
-  cliStart, cliComplete, cliPoll,
+  cliStart, cliPoll,
   listMachines, listSharedWithMe, listReachableMachines, deleteMachine,
   verifyAgentToken, registerMachine, machineAccess,
   createShareCode, redeemShareCode, revokeGrant, listGrants,
@@ -62,17 +63,12 @@ export default {
     if (p === "/cli/start" && request.method === "POST") {
       const b = await readFields(request, ["state", "verifier_hash"]);
       if (b instanceof Response) return b;
-      const ok = await cliStart(env, b.state, b.verifier_hash);
-      return ok ? json({ ok: true }) : json({ error: "state already used" }, 409);
+      const login = await cliStart(env, b.state, b.verifier_hash, b.show_code === true);
+      if (!login) return json({ error: "state already used" }, 409);
+      return json(login.code ? { ok: true, code: login.code } : { ok: true });
     }
-    if (p === "/cli/complete" && request.method === "POST") {
-      const s = await getSession(request, env);
-      if (!s) return json({ error: "not signed in" }, 401);
-      const b = await readFields(request, ["state"]);
-      if (b instanceof Response) return b;
-      const ok = await cliComplete(env, b.state, { id: s.id, login: s.login });
-      return ok ? json({ ok: true }) : json({ error: "unknown state" }, 404);
-    }
+    if (p === "/cli-login" && request.method === "GET") return cliLoginPage(request, env, url);
+    if (p === "/cli/complete" && request.method === "POST") return cliLoginAnswer(request, env);
     if (p === "/cli/poll") {
       const state = url.searchParams.get("state");
       const verifier = url.searchParams.get("verifier");

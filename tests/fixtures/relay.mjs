@@ -6,6 +6,7 @@ import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { hash } from '../../src/app-api.js';
 import { signSession } from '../../src/auth.js';
 
+export const ORIGIN = 'https://sb.test';
 export const NONCE = 'nonce'.repeat(8);
 export const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export async function until(check, what, timeout = 5000) {
@@ -57,8 +58,8 @@ export async function startRelay(t, { circuitDelayMs = 0, ...bindings } = {}) {
       await hash(token), account, account, Date.now());
     return token;
   };
-  const cookie = async (account) => `sb_session=${await signSession(
-    { id: account, login: account, exp: Math.floor(Date.now() / 1000) + 3600 }, 'test')}`;
+  const exp = Math.floor(Date.now() / 1000) + 3600; // fixed, so an account keeps one session
+  const cookie = async (account) => `sb_session=${await signSession({ id: account, login: account, exp }, 'test')}`;
   const grant = (machine, account, expiresAt = null) => run(
     `INSERT OR REPLACE INTO machine_grants(machine_id,grantee_id,grantee_login,granted_by_id,granted_by_login,created_at,expires_at)
      VALUES (?,?,?,'owner','owner',?,?)`, machine, account, account, Date.now(), expiresAt);
@@ -84,14 +85,27 @@ export async function startRelay(t, { circuitDelayMs = 0, ...bindings } = {}) {
       (legacy ? '' : `&protocol=account-sessions-v1&protocol-nonce=${NONCE}`),
     { 'x-switchboard-agent': await agentToken(account) });
   const browser = async (account, machine = 'node') =>
-    open(`role=browser&machine=${machine}`, { Cookie: await cookie(account) });
+    open(`role=browser&machine=${machine}`, { Origin: ORIGIN, Cookie: await cookie(account) });
   const peer = async (account, machine = 'node') =>
     open(`role=browser&machine=${machine}`, { 'x-switchboard-agent': await agentToken(account) });
-  const post = async (path, body, account) => mf.dispatchFetch(`https://sb.test${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', ...(account ? { Cookie: await cookie(account) } : {}) },
+  // What the dashboard sends; `headers` overrides it, and null drops a header.
+  const post = async (path, body, account, headers = {}) => mf.dispatchFetch(ORIGIN + path, {
+    method: 'POST',
+    headers: Object.fromEntries(Object.entries({
+      Origin: ORIGIN, 'content-type': 'application/json', ...(account ? { Cookie: await cookie(account) } : {}), ...headers,
+    }).filter(([, value]) => value != null)),
     body: typeof body === 'string' ? body : JSON.stringify(body),
   });
-  return { mf, db, run, open, daemon, browser, peer, post, grant, cookie, agentToken };
+  // The CLI login page as a person uses it: open it, then press a button.
+  const cliPage = async (state, account) => mf.dispatchFetch(`${ORIGIN}/cli-login?state=${state}`, {
+    redirect: 'manual', headers: account ? { Cookie: await cookie(account) } : {},
+  });
+  const cliAnswer = async (state, account, decision = 'allow', page = cliPage(state, account)) => {
+    const csrf = (await (await page).text()).match(/name="csrf" value="([^"]+)"/)?.[1] || '';
+    return post('/cli/complete', String(new URLSearchParams({ state, csrf, decision })), account,
+      { 'content-type': 'application/x-www-form-urlencoded' });
+  };
+  return { mf, db, run, open, daemon, browser, peer, post, cliPage, cliAnswer, grant, cookie, agentToken };
 }
 
 export const scoped = (route, message) => ({ type: '_sb_daemon', version: 1, route, message });

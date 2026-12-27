@@ -508,6 +508,7 @@ npx wrangler d1 execute switchboard_db --remote --file migrations/0005_add_share
 npx wrangler d1 execute switchboard_db --remote --file migrations/0006_add_platform_arch.sql
 npx wrangler d1 execute switchboard_db --remote --file migrations/0007_add_app_tokens.sql
 npx wrangler d1 execute switchboard_db --remote --file migrations/0008_mcp_oauth.sql
+npx wrangler d1 execute switchboard_db --remote --file migrations/0009_cli_login_code.sql
 ```
 
 Those files are the historical/manual upgrade path for databases created before
@@ -660,6 +661,10 @@ and never include command-line arguments (those routinely carry secrets).
   user, so a malicious visitor may read the same files or processes by other
   means. Revocation terminates that visitor's Switchboard PTYs but cannot undo
   files, copied credentials, or detached processes they created.
+- **`switchboard login` is never approved by opening its link.** The page asks
+  first and shows a short code that must match the one in your terminal. Older
+  CLIs and the desktop apps show no code and get a stronger warning instead.
+  Never approve a login link someone sent you.
 - **The agent token is a full account credential**, and since peer mode it's a
   *client* one too: whoever holds `~/.switchboard/config.json` can `exec` on the
   account's owned or shared machines that allow peers. It was always
@@ -690,10 +695,10 @@ and never include command-line arguments (those routinely carry secrets).
 | `src/account-session-protocol.js` | Trusted account-session envelopes and audience routing |
 | `src/auth.js` | GitHub OAuth sessions (HMAC-signed cookies) |
 | `src/oauth.js` | OAuth 2.1 metadata, DCR, PKCE consent, token rotation and revoke |
+| `src/cli-login.js` | The `switchboard login` confirmation page |
 | `src/mcp.js` | Stateless Streamable HTTP MCP endpoint and scoped remote-machine tools |
 | `src/registry.js` | D1 bookkeeping: machines, sharing grants, agent tokens, CLI-login handshake |
 | `public/index.html` | The browser app — terminal, tabs, dashboard, file transfer |
-| `public/cli-login.html` | The `switchboard login` authorization page |
 | `public/fonts/` | Vendored Nerd Font symbol subsets (see [public/fonts/README.md](public/fonts/README.md)) |
 | `schema.sql` | D1 schema |
 | `migrations/` | Incremental D1 changes, for databases that predate a column |

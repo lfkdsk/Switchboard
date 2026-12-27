@@ -352,14 +352,20 @@ async function doLogin() {
   const state = crypto.randomBytes(16).toString("hex");
   const verifier = crypto.randomBytes(32).toString("hex");
   const verifierHash = crypto.createHash("sha256").update(verifier).digest("hex");
+  let started, code;
   try {
-    await fetch(SERVER + "/cli/start", {
+    started = await fetch(SERVER + "/cli/start", {
       method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ state, verifier_hash: verifierHash }),
+      // Under an App this output is a log file nobody is reading, so don't have
+      // the page ask for a code the user can't see.
+      body: JSON.stringify({ state, verifier_hash: verifierHash, show_code: !SUPERVISED_LAUNCH }),
     });
+    code = (await started.json().catch(() => ({}))).code; // older relays send none
   } catch (e) { console.error("Could not reach relay at " + SERVER + ": " + e.message); process.exit(1); }
+  if (!started.ok) { console.error(`The relay refused to start a sign-in (HTTP ${started.status}).`); process.exit(1); }
   const loginUrl = SERVER + "/cli-login?state=" + encodeURIComponent(state);
   console.log("\nTo authorize this machine, open this URL and sign in:\n\n  " + loginUrl + "\n");
+  if (code) console.log("Approve it only if the page shows this code:\n\n  " + code + "\n");
   openBrowser(loginUrl);
   process.stdout.write("Waiting for authorization");
   const deadline = Date.now() + 300000;

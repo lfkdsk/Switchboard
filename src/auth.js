@@ -70,8 +70,9 @@ function getCookie(request, name) {
   }
   return null;
 }
+export const sessionToken = (request) => getCookie(request, COOKIE);
 export function getSession(request, env) {
-  return verifySession(getCookie(request, COOKIE), env.SESSION_SECRET);
+  return verifySession(sessionToken(request), env.SESSION_SECRET);
 }
 function sessionCookie(token) {
   return [`${COOKIE}=${token}`, "Path=/", "HttpOnly", "Secure", "SameSite=Lax", `Max-Age=${SESSION_TTL}`].join("; ");

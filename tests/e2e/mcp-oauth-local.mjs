@@ -239,11 +239,17 @@ async function main() {
     const match = cliProcess.output.match(/cli-login\?state=([a-f0-9]+)/);
     return match?.[1];
   }, 20000);
+  const loginPage = await (await checkedFetch(`${origin}/cli-login?state=${state}`, { headers: { cookie } }, 200, 'CLI login page')).text();
+  const shownCode = loginPage.match(/class="code">([0-9A-Z]{4}-[0-9A-Z]{4})</)?.[1];
+  assert.ok(shownCode && cliProcess.output.includes(shownCode), 'the page and the terminal show the same code');
+  const loginForm = form({ state, csrf: loginPage.match(/name="csrf" value="([^"]+)"/)?.[1], decision: 'allow' });
   await checkedFetch(`${origin}/cli/complete`, {
-    method: 'POST',
-    headers: { cookie, 'content-type': 'application/json' },
-    body: JSON.stringify({ state }),
+    method: 'POST', headers: { cookie, origin: 'https://other.example' }, body: loginForm,
+  }, 403, 'CLI authorization from another origin');
+  await checkedFetch(`${origin}/cli/complete`, {
+    method: 'POST', headers: { cookie, origin }, body: loginForm,
   }, 200, 'CLI authorization');
+  record('PASS CLI login: page and terminal codes match; another origin cannot approve it');
 
   const machine = await poll('throwaway CLI daemon registration', async () => {
     const response = await fetch(`${origin}/api/machines`, { headers: { cookie }, signal: AbortSignal.timeout(2000) });
