@@ -2285,7 +2285,7 @@ function startExec(msg, principal = null) {
       } catch (e) {
         if (e.code !== "ENOENT") throw e;
       }
-      const tempPath = path.join(parent, `.${path.basename(destination)}.switchboard-${id}.part`);
+      const tempPath = path.join(parent, `.switchboard-${id}.part`);
       const fd = fs.openSync(tempPath, "wx", 0o600);
       fs.closeSync(fd);
       stagedUploads.add(tempPath);

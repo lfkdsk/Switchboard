@@ -246,3 +246,14 @@ test("a reader that stops early ends exec without a crash", async (t) => {
   const r = await child.done;
   assert.doesNotMatch(r.stderr, /EPIPE|node:events/);
 });
+
+test("cp accepts any file name the filesystem accepts", async (t) => {
+  const f = await cliRelay(t);
+  const name = "文".repeat(80); // 240 bytes; the limit is 255
+  const source = path.join(f.base, "src");
+  fs.writeFileSync(source, "data");
+  const up = await f.cp(source, `test:${name}`).done;
+  assert.equal(up.code, 0, up.stderr);
+  const down = await f.cp(`test:${name}`, path.join(f.base, name)).done;
+  assert.equal(down.code, 0, down.stderr);
+});

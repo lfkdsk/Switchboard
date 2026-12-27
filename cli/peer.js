@@ -498,7 +498,7 @@ async function downloadFile(ctx, node, spec) {
           try { existing = fs.statSync(destination); } catch (e) { if (e.code !== "ENOENT") throw e; }
           if (existing?.isDirectory()) throw new Error(`local destination is a directory: ${destination}`);
           mode = existing ? existing.mode & 0o777 : null;
-          temp = path.join(path.dirname(destination), `.${path.basename(destination)}.switchboard-${id}.part`);
+          temp = path.join(path.dirname(destination), `.switchboard-${id}.part`);
           output = fs.createWriteStream(temp, { flags: "wx", mode: 0o600 });
           output.on("error", done);
           return;
