@@ -412,6 +412,7 @@ async function downloadFile(ctx, node, spec) {
     let temp = null;
     let output = null;
     let destination = local;
+    let mode = null; // of the file being replaced, if there is one
     let total = 0;
     let received = 0;
     let settled = false;
@@ -448,6 +449,7 @@ async function downloadFile(ctx, node, spec) {
           let existing = null;
           try { existing = fs.statSync(destination); } catch (e) { if (e.code !== "ENOENT") throw e; }
           if (existing?.isDirectory()) throw new Error(`local destination is a directory: ${destination}`);
+          mode = existing ? existing.mode & 0o777 : null;
           temp = path.join(path.dirname(destination), `.${path.basename(destination)}.switchboard-${id}.part`);
           output = fs.createWriteStream(temp, { flags: "wx", mode: 0o600 });
           output.on("error", done);
@@ -472,6 +474,7 @@ async function downloadFile(ctx, node, spec) {
           output = null;
           if (received !== total) throw new Error(`download was incomplete (${received} of ${total} bytes)`);
           const actual = hash.digest("hex");
+          if (mode != null) await fs.promises.chmod(temp, mode);
           await finalizeDownload(temp, destination, m.sha256, actual);
           temp = null;
           finishProgress("download", received, total);

@@ -2249,15 +2249,18 @@ function startExec(msg, principal = null) {
       const parent = path.dirname(destination);
       const parentStat = fs.statSync(parent);
       if (!parentStat.isDirectory()) throw new Error(`target parent is not a directory: ${parent}`);
+      let mode = null;
       try {
-        if (fs.statSync(destination).isDirectory()) throw new Error(`target is a directory: ${destination}`);
+        const existing = fs.statSync(destination);
+        if (existing.isDirectory()) throw new Error(`target is a directory: ${destination}`);
+        mode = existing.mode & 0o777;
       } catch (e) {
         if (e.code !== "ENOENT") throw e;
       }
       const tempPath = path.join(parent, `.${path.basename(destination)}.switchboard-${id}.part`);
       const fd = fs.openSync(tempPath, "wx", 0o600);
       fs.closeSync(fd);
-      upload = { destination, tempPath, expected: null };
+      upload = { destination, tempPath, mode, expected: null };
       if (process.platform === "win32") {
         selectedShell = "powershell.exe";
         const encodedPath = Buffer.from(tempPath, "utf16le").toString("base64");
@@ -2379,6 +2382,9 @@ function startExec(msg, principal = null) {
           error = "upload failed; partial target was removed";
         } else {
           sha256 = await verifyUploadedFile(upload.tempPath, upload.expected);
+          // The rename below swaps the file itself, so carry the old mode over:
+          // a replaced script must stay executable, a served page readable.
+          if (upload.mode != null) fs.chmodSync(upload.tempPath, upload.mode);
           if (process.platform === "win32") {
             try { fs.unlinkSync(upload.destination); } catch (e) { if (e.code !== "ENOENT") throw e; }
           }

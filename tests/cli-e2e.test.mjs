@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import test from "node:test";
+import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { cliRelay, delay, until } from "./fixtures/cli-relay.mjs";
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const leftovers = (dir) => fs.readdirSync(dir).filter((name) => name.includes("switchboard-") || name.endsWith(".part"));
+
+test("exec keeps bytes, streams and exit codes intact while others run alongside", async (t) => {
+  const f = await cliRelay(t);
+  const input = crypto.randomBytes(3_000_000);
+  const results = await Promise.all([0, 1, 2, 3, 4].map((n) =>
+    f.exec([`cat; printf 'err-${n}' >&2; exit ${n + 3}`], input).done));
+  results.forEach((r, n) => {
+    assert.equal(r.code, n + 3);
+    assert.equal(r.stderr, `err-${n}`);
+    assert.ok(r.stdout.equals(input), "stdout differs");
+  });
+});
+
+test("exec finishes while its own stdin pipe is still open", async (t) => {
+  const f = await cliRelay(t);
+  const child = f.exec(["echo hi"], null);
+  const r = await Promise.race([child.done, delay(4000).then(() => null)]);
+  assert.equal(r?.code, 0);
+});
+
+test("cp round-trips binary data and awkward names", async (t) => {
+  const f = await cliRelay(t);
+  const data = crypto.randomBytes(5_000_000);
+  const source = path.join(f.base, "in $x 'q' \"d\".bin");
+  fs.writeFileSync(source, data);
+  assert.equal((await f.cp(source, "test:~/out $(id) '1'\n.bin").done).code, 0);
+  assert.ok(fs.readFileSync(path.join(f.home, "out $(id) '1'\n.bin")).equals(data));
+  const back = path.join(f.base, "back");
+  assert.equal((await f.cp("test:~/out $(id) '1'\n.bin", back).done).code, 0);
+  assert.ok(fs.readFileSync(back).equals(data));
+});
+
+test("detached job keeps its output and exit code after the caller leaves", async (t) => {
+  const f = await cliRelay(t);
+  const started = await f.exec(["--detach", "sleep 0.4; echo out; echo err >&2; exit 7"]).done;
+  const job = started.stdout.toString().trim();
+  const [wait, logs] = await Promise.all([
+    f.client(["wait", "test", job]).done, f.client(["logs", "test", job, "--follow"]).done,
+  ]);
+  assert.equal(wait.code, 7);
+  assert.equal(logs.stdout.toString(), "out\nerr\n");
+});
+
+test("cp over an existing file keeps that file's permissions", async (t) => {
+  const f = await cliRelay(t);
+  const source = path.join(f.base, "src"), local = path.join(f.base, "local"), remote = path.join(f.home, "remote");
+  fs.writeFileSync(source, "new");
+  for (const file of [local, remote]) { fs.writeFileSync(file, "old"); fs.chmodSync(file, 0o755); }
+  assert.equal((await f.cp(source, "test:remote").done).code, 0);
+  assert.equal(fs.readFileSync(remote, "utf8"), "new");
+  assert.equal((fs.statSync(remote).mode & 0o777).toString(8), "755");
+  assert.equal((await f.cp("test:remote", local).done).code, 0);
+  assert.equal((fs.statSync(local).mode & 0o777).toString(8), "755");
+});
