@@ -181,6 +181,10 @@ export function sameOriginPost(request) {
   return origin === 'null' && request.headers.get('sec-fetch-site') === 'same-origin';
 }
 
+export function isJson(request) {
+  return /^application\/json\s*(;|$)/i.test(request.headers.get('content-type') || '');
+}
+
 // CSP form-action for a consent page. Chrome applies form-action to the redirect that follows a
 // form submit, so 'self' alone silently blocks the 302 back to the client (ChatGPT, Fleet, …) and
 // the user ends up resubmitting an already-approved request. Allow exactly the client's origin.

@@ -20,7 +20,7 @@ import { cliLoginAnswer, cliLoginPage } from "./cli-login.js";
 import { handleOAuth } from "./oauth.js";
 import { Circuit } from "./circuit.js";
 import { guardUpgrade } from "./upgrade-guard.js";
-import { handleLogin, handleSession, handleDevSession, handleLogout, getSession, json, readFields } from "./auth.js";
+import { handleLogin, handleSession, handleDevSession, handleLogout, getSession, isJson, json, readFields, sameOriginPost } from "./auth.js";
 import {
   cliStart, cliPoll,
   listMachines, listSharedWithMe, listReachableMachines, deleteMachine,
@@ -48,6 +48,15 @@ export default {
       });
     }
     if (p === "/healthz") return new Response("ok\n", { headers: { "content-type": "text/plain" } });
+
+    // Every POST below that acts on, or sets, the session cookie. SameSite does
+    // not separate sibling subdomains, so the browser's own Origin must.
+    // (/api/nodes takes an agent token, never the cookie.)
+    if (request.method === "POST" &&
+        ((p.startsWith("/api/") && p !== "/api/nodes") || p === "/auth/session" || p === "/auth/logout")) {
+      if (!sameOriginPost(request)) return json({ error: "invalid origin" }, 403);
+      if (p !== "/auth/logout" && !isJson(request)) return json({ error: "content-type must be application/json" }, 415);
+    }
 
     // ---- auth / session ----
     if (p === "/auth/login") return handleLogin(url);
@@ -231,6 +240,8 @@ async function routeWebSocket(request, env, url) {
       // require the target daemon's peer opt-in; browser terminals do not.
       const peer = agentToken ? await verifyAgentToken(env, agentToken) : null;
       if (agentToken && !peer) return new Response("invalid agent token\n", { status: 401 });
+      // A cookie rides along on any page's socket; an agent token does not.
+      if (!peer && !sameOriginPost(request)) return new Response("invalid origin\n", { status: 403 });
       const s = peer || (await getSession(request, env));
       if (!s) return new Response("not signed in\n", { status: 401 });
       const target = await machineAccess(env, machineId, s.id);

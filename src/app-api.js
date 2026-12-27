@@ -1,4 +1,4 @@
-import { consentFormAction, json, getSession, sameOriginPost } from './auth.js';
+import { consentFormAction, isJson, json, getSession, sameOriginPost } from './auth.js';
 import { listReachableMachines, machineAccess } from './registry.js';
 import { nodeRequest } from './node-request.js';
 
@@ -59,6 +59,10 @@ async function login(env, state) {
 }
 function sameOrigin(request) {
   if (!sameOriginPost(request)) fail('invalid_origin', 403);
+}
+function sameOriginJson(request) {
+  sameOrigin(request);
+  if (!isJson(request)) fail('invalid_content_type', 415);
 }
 export async function handleApp(request, env) {
   const url = new URL(request.url), p = url.pathname;
@@ -140,7 +144,7 @@ export async function handleApp(request, env) {
       return reply({ apps: results });
     }
     if (p === '/api/apps/manual' && request.method === 'POST') {
-      sameOrigin(request);
+      sameOriginJson(request);
       const b = await body(request), app = typeof b.app === 'string' ? b.app.trim() : '';
       const scopes = Array.isArray(b.scopes) ? [...new Set(b.scopes)] : [];
       const nodes = Array.isArray(b.nodes) ? [...new Set(b.nodes)] : [];
@@ -155,7 +159,7 @@ export async function handleApp(request, env) {
       return reply({ id, access_token: token, token_type: 'Bearer', expires_at: expiresAt, scopes, nodes });
     }
     if (p === '/api/apps/revoke' && request.method === 'POST') {
-      sameOrigin(request);
+      sameOriginJson(request);
       const b = await body(request);
       if (b.kind != null && !['app', 'oauth'].includes(b.kind)) fail('invalid_request');
       const now = Date.now();

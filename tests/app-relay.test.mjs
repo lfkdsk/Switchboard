@@ -57,5 +57,5 @@ test('HTTP API traverses a real Worker, D1 and Circuit to the native filesystem 
   // The same client credential cannot register a daemon or use agent discovery.
   assert.equal((await mf.dispatchFetch('https://sb.test/ws?role=daemon&machine=rogue',{headers:{Upgrade:'websocket','x-switchboard-agent':client}})).status,401);
   assert.equal((await mf.dispatchFetch('https://sb.test/api/nodes',{headers:{'x-switchboard-agent':client}})).status,401);
-  assert.equal((await mf.dispatchFetch('https://sb.test/api/share-codes',{method:'POST',headers:{Authorization:'Bearer '+client,'Content-Type':'application/json'},body:'{"machine_id":"node"}'})).status,401);
+  assert.equal((await mf.dispatchFetch('https://sb.test/api/share-codes',{method:'POST',headers:{Authorization:'Bearer '+client,Origin:'https://sb.test','Content-Type':'application/json'},body:'{"machine_id":"node"}'})).status,401);
 });

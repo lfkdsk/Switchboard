@@ -35,7 +35,7 @@ async function rawSocket(relay, t, query, header) {
 test('a browser socket that errors is reported to the daemon as gone', { timeout: 30000 }, async (t) => {
   const relay = await startRelay(t);
   const daemon = await relay.daemon('owner');
-  const raw = await rawSocket(relay, t, 'role=browser&machine=node', `Cookie: ${await relay.cookie('owner')}`);
+  const raw = await rawSocket(relay, t, 'role=browser&machine=node', `Origin: http://sb.test\r\nCookie: ${await relay.cookie('owner')}`);
   await until(() => relayEvents(daemon, 'browser-status').some((e) => e.online), 'browser online');
   raw.breakProtocol();
   await until(() => relayEvents(daemon, 'browser-status').some((e) => !e.online), 'browser offline');
