@@ -60,3 +60,17 @@ test('dashboard JSON endpoints bound the body and reject wrong types', { timeout
     ['/api/machines/revoke', { machine_id: 'node', grantee_id: { toString: 1, valueOf: 1 } }, 'owner'],
   ]) assert.equal((await relay.post(path, body, account)).status, 400, path);
 });
+
+test('MCP tool calls with non-string names or summaries stay JSON-RPC errors', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t), token = 'c'.repeat(64), hostile = { toString: 1, valueOf: 1 };
+  await relay.run('INSERT INTO client_tokens(id,token_hash,account_id,app,scopes,nodes,created_at,expires_at) VALUES (?,?,?,?,?,?,?,?)',
+    't', await hash(token), 'owner', 'client', '["exec"]', '[]', 0, Date.now() + 60000);
+  const call = async (params) => {
+    const response = await relay.mf.dispatchFetch('https://sb.test/mcp', { method: 'POST', headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params }) });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  assert.equal((await call({ name: hostile })).error.code, -32602);
+  assert.equal((await call({ name: 'exec', arguments: { machine_id: 'node', command: hostile } })).result.isError, true);
+});

@@ -250,10 +250,11 @@ function operationFor(name, args, origin) {
 }
 
 async function auditRejected(env, token, name, args, result, started) {
+  const summary = name === 'exec' ? args?.command || '' : args?.path || '.';
   await writeAudit(env, {
     createdAt: started, token, machine: typeof args?.machine_id === 'string' ? args.machine_id : null,
     operation: `mcp:${name}`,
-    summary: name === 'exec' ? args?.command || '' : args?.path || '.',
+    summary: typeof summary === 'string' ? summary : JSON.stringify(summary), // JSON objects can defeat String()
     result, durationMs: Date.now() - started,
   });
 }
@@ -261,8 +262,9 @@ async function auditRejected(env, token, name, args, result, started) {
 async function callTool(request, env, token, name, args, modern) {
   const started = Date.now(), tool = TOOLS.find(item => item.name === name);
   if (!tool) {
-    await auditRejected(env, token, String(name ?? 'unknown'), args, 'unknown_tool', started);
-    return { protocolError: rpcError(null, -32602, `Unknown tool: ${String(name)}`) };
+    const label = typeof name === 'string' ? name : JSON.stringify(name ?? 'unknown');
+    await auditRejected(env, token, label, args, 'unknown_tool', started);
+    return { protocolError: rpcError(null, -32602, `Unknown tool: ${label}`) };
   }
   if (!scopesFor(token).includes(tool.scope)) {
     await auditRejected(env, token, name, args, 'insufficient_scope', started);
