@@ -1499,6 +1499,7 @@ async function stopDaemon(code) {
   }
   try { await sessionLog?.closeAll({ status: "interrupted", error: "daemon stopped" }); }
   catch (e) { logErr("could not flush session logs: " + e.message); }
+  discardBrowserUploads();
   // Exiting now means no `close` handler will run to clean these up.
   for (const tempPath of stagedUploads) try { fs.unlinkSync(tempPath); } catch {}
   process.exit(code);
@@ -1642,6 +1643,15 @@ function adoptLegacyOwnership(ownerAccountId) {
   }
   if (changed) log(`[sessions] assigned ${changed} legacy session record(s) to the machine owner`);
   if (migratedJobs) log(`[jobs] assigned ${migratedJobs} legacy job record(s) to the machine owner`);
+}
+
+// These are written under their final name, so a truncated one passes for real.
+function discardBrowserUploads() {
+  for (const upload of activeUploads.values()) {
+    upload.stream.destroy();
+    try { fs.unlinkSync(upload.finalPath); } catch {}
+  }
+  activeUploads.clear();
 }
 
 function endClientRequests(principal) {
@@ -2020,8 +2030,7 @@ function connect() {
     tcpTarget.closeAll();
     for (const stream of activeDownloads.values()) stream.destroy();
     activeDownloads.clear();
-    for (const up of activeUploads.values()) up.stream.destroy();
-    activeUploads.clear();
+    discardBrowserUploads();
     // Attached exec dies with its caller; detached jobs keep writing to disk
     // and remain queryable after the relay connection comes back.
     for (const [id, running] of activeExecs) {

@@ -176,3 +176,21 @@ test("stopping the daemon mid-upload leaves no partial file", async (t) => {
   assert.deepEqual(leftovers(f.home), []);
   child.kill();
 });
+
+test("a browser upload cut off by the relay link leaves no truncated file", async (t) => {
+  const f = await cliRelay(t);
+  const ws = await f.raw();
+  const seen = [];
+  ws.on("message", (d, binary) => { if (!binary) seen.push(JSON.parse(d.toString())); });
+  ws.send(JSON.stringify({ type: "open", sid: "upload-shell", cols: 80, rows: 24 }));
+  await until(() => f.log().includes("shell started"), "shell");
+  ws.send(JSON.stringify({ type: "ul-open", id: "up-1", sid: "upload-shell", name: "photo.jpg" }));
+  await until(() => seen.some((m) => m.type === "ul-ready"), "ul-ready");
+  ws.send(JSON.stringify({ type: "ul-chunk", id: "up-1", data: Buffer.alloc(5000, 1).toString("base64") }));
+  const file = path.join(f.home, "photo.jpg");
+  await until(() => fs.existsSync(file) && fs.statSync(file).size === 5000, "partial upload");
+  f.state.daemon.terminate();
+  await until(() => f.state.connections === 2, "daemon reconnect");
+  assert.equal(fs.existsSync(file), false, "a truncated photo.jpg was left behind");
+  ws.terminate();
+});
