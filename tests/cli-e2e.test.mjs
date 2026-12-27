@@ -237,3 +237,12 @@ test("exec resolves a relative --cwd from the target's home", async (t) => {
   const r = await f.exec(["--cwd", "project", "pwd"]).done;
   assert.equal(r.stdout.toString().trim(), path.join(f.home, "project"), r.stderr);
 });
+
+test("a reader that stops early ends exec without a crash", async (t) => {
+  const f = await cliRelay(t);
+  const child = f.exec(["yes"]);
+  await once(child.stdout, "data");
+  child.stdout.destroy();
+  const r = await child.done;
+  assert.doesNotMatch(r.stderr, /EPIPE|node:events/);
+});

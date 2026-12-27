@@ -426,6 +426,9 @@ function peerContext() {
 
 function doPeer() {
   const ctx = peerContext();
+  // `switchboard exec … | head`: the reader leaving is normal. End the way
+  // SIGPIPE ends a local command; the target stops its side when we hang up.
+  process.stdout.on("error", (e) => { if (e.code !== "EPIPE") throw e; process.exit(141); });
   const run = (p) => p.catch((e) => { console.error("\n" + ((e && e.message) || e) + "\n"); process.exit(1); });
 
   if (sub === "nodes" || sub === "ls") return run(peer.cmdNodes(ctx, { json: !!args.json }));
