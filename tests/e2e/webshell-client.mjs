@@ -200,3 +200,20 @@ test("the terminal is re-fitted when the header grows", () => withHost({}, async
   }));
   assert.ok(bottom <= limit + 1, `terminal bottom ${bottom} is below the visible area ${limit}`);
 }));
+
+test("the dashboard stops claiming online once the relay is unreachable", () => {
+  let down = false;
+  const api = signedIn(() => [machine()]);
+  const mine = api["/api/machines"];
+  api["/api/machines"] = () => (down ? { status: 503, json: {} } : mine());
+  return withHost({ api }, async (host, open) => {
+    const page = await open("/");
+    await page.waitForSelector(".machine .dot.on");
+    down = true;
+    await delay(4000); // one 3s poll
+    assert.equal(await page.locator(".machine .dot.on").count(), 0);
+    assert.doesNotMatch(await page.textContent(".machine .meta"), /^online/);
+    down = false;
+    await page.waitForSelector(".machine .dot.on", { timeout: 5000 });
+  });
+});

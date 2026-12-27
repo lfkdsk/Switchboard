@@ -549,7 +549,15 @@
         machines = (mine.machines || []).concat(shared.machines || []);
         dashboardMachines = machines;
       }
-      catch { dashboardMachines = []; if (!silent) { list.innerHTML = '<div class="empty">Could not load machines.</div>'; machineEls.clear(); } return; }
+      catch {
+        dashboardMachines = [];
+        for (const el of machineEls.values()) {
+          el.querySelector(".dot").className = "dot wait";
+          el.querySelector(".meta").textContent = "status unknown — couldn't refresh, retrying";
+        }
+        if (!silent) { list.innerHTML = '<div class="empty">Could not load machines.</div>'; machineEls.clear(); }
+        return;
+      }
       if (!machines.length) { dashboardMachines = []; list.innerHTML = '<div class="empty">No machines yet. Run <code>npx @switch-board/cli login</code> on a host to bind it.</div>'; machineEls.clear(); return; }
 
       // Drop the placeholder / error text the first time we have real rows.
