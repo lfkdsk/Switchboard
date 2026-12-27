@@ -1392,27 +1392,30 @@ function replaySession(storageId, s, msg, principal) {
 // Report the live session list so a browser can show/attach tabs (tmux-style):
 // sessions persist for the daemon's lifetime in bound mode and are reattachable.
 async function buildSessionList(principal = null) {
+  // Fixed for the whole build: the relay can finish negotiating while a cwd is
+  // being read, and an unscoped caller has no principal to check against.
+  const scoped = !!principal;
   while (true) {
     const liveEntries = [...sessions.entries()].filter(([, session]) =>
-      !scopedSessions() || canAccessSessionFor("sessions", principal, session, machineOwnerAccountId));
+      !scoped || canAccessSessionFor("sessions", principal, session, machineOwnerAccountId));
     const openingEntries = [...openingSessionInfo.entries()]
       .filter(([storageId, session]) => !sessions.has(storageId) &&
-        (!scopedSessions() || canAccessSessionFor("sessions", principal, session, machineOwnerAccountId)));
+        (!scoped || canAccessSessionFor("sessions", principal, session, machineOwnerAccountId)));
     const list = await Promise.all(liveEntries.map(([storageId, s]) =>
       new Promise((resolve) => getShellCwd(storageId, (cwd) => resolve({
-        sid: scopedSessions() ? sessionWireId(s, principal) : s.sid,
+        sid: scoped ? sessionWireId(s, principal) : s.sid,
         sessionSid: s.sid,
         ownerAccountId: s.ownerAccountId,
-        mine: !scopedSessions() || s.ownerAccountId === principal.accountId,
+        mine: !scoped || s.ownerAccountId === principal.accountId,
         legacy: !!s.legacy,
         startedAt: s.startedAt,
         cwd,
       })))));
     const visibleLive = [...sessions.entries()].filter(([, session]) =>
-      !scopedSessions() || canAccessSessionFor("sessions", principal, session, machineOwnerAccountId));
+      !scoped || canAccessSessionFor("sessions", principal, session, machineOwnerAccountId));
     const visibleOpening = [...openingSessionInfo.entries()].filter(([storageId, session]) =>
       !sessions.has(storageId) &&
-        (!scopedSessions() || canAccessSessionFor("sessions", principal, session, machineOwnerAccountId)));
+        (!scoped || canAccessSessionFor("sessions", principal, session, machineOwnerAccountId)));
     const unchanged = liveEntries.length === visibleLive.length &&
       liveEntries.every(([storageId, s]) => sessions.get(storageId) === s) &&
       openingEntries.length === visibleOpening.length &&
@@ -1420,10 +1423,10 @@ async function buildSessionList(principal = null) {
     if (!unchanged) continue;
     for (const [, info] of openingEntries) {
       list.push({
-        sid: scopedSessions() ? sessionWireId(info, principal) : info.sid,
+        sid: scoped ? sessionWireId(info, principal) : info.sid,
         sessionSid: info.sid,
         ownerAccountId: info.ownerAccountId,
-        mine: !scopedSessions() || info.ownerAccountId === principal.accountId,
+        mine: !scoped || info.ownerAccountId === principal.accountId,
         legacy: !!info.legacy,
         startedAt: info.startedAt,
         cwd: info.cwd,
@@ -1437,7 +1440,9 @@ function broadcastSessions() {
   const next = sessionBroadcastQueue.then(async () => {
     try {
       if (!scopedSessions()) {
-        sendCtl({ type: "sessions", list: await buildSessionList() });
+        const list = await buildSessionList();
+        // Negotiated meanwhile: its own broadcast follows, one list per account.
+        if (!scopedSessions()) sendCtl({ type: "sessions", list });
         return;
       }
       for (const principal of browserClients.values()) {
