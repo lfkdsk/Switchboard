@@ -44,17 +44,7 @@ export class Circuit extends DurableObject {
       const accountId = request.headers.get("x-switchboard-account");
       if (!accountId) return new Response("missing account\n", { status: 400 });
       this.notifyDaemonAccountEnded(accountId, "access-revoked");
-      let closed = 0;
-      for (const ws of this.ctx.getWebSockets("browser")) {
-        const a = ws.deserializeAttachment() || {};
-        if (a.accessVia !== "grant" || a.accountId !== accountId) continue;
-        // Persist the block before attempting the close handshake. Even if a
-        // client/runtime delays that handshake, no more frames pass either way.
-        a.blocked = "access-revoked";
-        ws.serializeAttachment(a);
-        this.safeSend(ws, JSON.stringify({ type: "_relay", event: a.blocked }));
-        try { ws.close(4003, "machine access revoked"); closed++; } catch {}
-      }
+      const closed = this.revokeBrowsers((a) => a.accessVia === "grant" && a.accountId === accountId);
       return new Response(JSON.stringify({ ok: true, closed }), {
         headers: { "content-type": "application/json" },
       });
@@ -111,6 +101,13 @@ export class Circuit extends DurableObject {
       // cleanly instead of reconnecting and fighting for the circuit.
       for (const s of this.ctx.getWebSockets("daemon")) {
         try { s.close(4001, "replaced by a newer daemon"); } catch {}
+      }
+      // A machine id outlives its owner: delete the machine, sign the host in
+      // as someone else, and the previous owner's open tab is still on this
+      // circuit with access checked against the old row.
+      if (machineId) {
+        const ownerId = request.headers.get("x-switchboard-account");
+        this.revokeBrowsers((a) => a.accessVia === "owner" && a.accountId !== ownerId);
       }
     }
 
@@ -256,6 +253,21 @@ export class Circuit extends DurableObject {
 
   daemonAttachment(socket) {
     return socket?.deserializeAttachment() || {};
+  }
+
+  revokeBrowsers(matches) {
+    let closed = 0;
+    for (const ws of this.ctx.getWebSockets("browser")) {
+      const a = ws.deserializeAttachment() || {};
+      if (!matches(a)) continue;
+      // Persist the block before attempting the close handshake. Even if a
+      // client/runtime delays that handshake, no more frames pass either way.
+      a.blocked = "access-revoked";
+      ws.serializeAttachment(a);
+      this.safeSend(ws, JSON.stringify({ type: "_relay", event: a.blocked }));
+      try { ws.close(4003, "machine access revoked"); closed++; } catch {}
+    }
+    return closed;
   }
 
   notifyDaemonAccountEnded(accountId, event) {

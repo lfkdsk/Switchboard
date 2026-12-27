@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { startRelay, until, delay, fromBrowser, relayEvents } from './fixtures/relay.mjs';
+
+// An exec that reaches the daemon runs, so delivery is what these tests check.
+async function tryExec(socket) {
+  try { socket.send({ type: 'exec', id: 'x', cmd: 'id' }); } catch {}
+  await delay(250);
+}
+
+for (const legacy of [false, true]) {
+  test(`a previous owner's open tab cannot reach the next owner's ${legacy ? 'legacy' : 'scoped'} daemon`, { timeout: 30000 }, async (t) => {
+    const relay = await startRelay(t);
+    const first = await relay.daemon('alice', { legacy }), tab = await relay.browser('alice');
+    first.ws.close();
+    await until(() => relayEvents(tab, 'daemon-offline').length, 'daemon-offline');
+    await until(async () => (await relay.db.prepare('SELECT online FROM machines').first()).online === 0, 'offline');
+    assert.equal((await relay.post('/api/machines/delete', { machine_id: 'node' }, 'alice')).status, 200);
+    // The CLI keeps its machine id across logout, so the id comes back under a new account.
+    const second = await relay.daemon('bob', { legacy });
+    await tryExec(tab);
+    assert.equal(second.messages.filter((m) => m.type === 'exec' || m.message?.type === 'exec').length, 0);
+  });
+}
