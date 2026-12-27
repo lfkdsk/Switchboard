@@ -29,6 +29,7 @@ const {
 } = require("./lib/session-text");
 const { finalizeDownload, parseCopyOperands, removeFile } = require("./lib/peer-utils");
 const net = require("node:net");
+const { constants: { signals: SIGNALS } } = require("node:os");
 const { bridge, parseSpec, LOOPBACK, VERSION_ERROR } = require("./lib/tcp-forward");
 
 const CAPABILITY_TIMEOUT_MS = 2000;
@@ -451,6 +452,13 @@ async function downloadFile(ctx, node, spec) {
     let settled = false;
     const hash = crypto.createHash("sha256");
     const send = (obj) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(obj)); };
+    // Dying on a signal skips done(), and the staged file with it.
+    const onSignal = (signal) => {
+      if (temp) try { fs.unlinkSync(temp); } catch {}
+      process.exit(128 + SIGNALS[signal]);
+    };
+    const interrupts = ["SIGINT", "SIGTERM", "SIGHUP"];
+    for (const signal of interrupts) process.on(signal, onSignal);
     const done = async (error) => {
       if (settled) return;
       settled = true;
@@ -461,6 +469,7 @@ async function downloadFile(ctx, node, spec) {
         await new Promise((closed) => { stream.once("close", closed); stream.destroy(); });
       }
       if (temp) await removeFile(temp).catch(() => {});
+      for (const signal of interrupts) process.off(signal, onSignal);
       hangUp(ws);
       error ? reject(error) : resolve();
     };

@@ -144,3 +144,21 @@ test("Ctrl-C while still connecting does not run the command afterwards", async 
   assert.equal(fs.existsSync(path.join(f.home, "ran")), false, "the cancelled command ran anyway");
   assert.equal(r.code, 130);
 });
+
+test("an interrupted cp download leaves no partial file", async (t) => {
+  const f = await cliRelay(t);
+  fs.writeFileSync(path.join(f.home, "big"), crypto.randomBytes(2_000_000));
+  const dir = path.join(f.base, "dst");
+  fs.mkdirSync(dir);
+  let chunks = 0;
+  f.state.toClient = (m) => m?.type !== "dl-chunk" || ++chunks < 4;
+  for (const [signal, code] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+    chunks = 0;
+    const child = f.cp("test:big", path.join(dir, "big"));
+    await until(() => leftovers(dir).length && chunks >= 4, "partial file");
+    child.kill(signal);
+    const r = await child.done;
+    assert.deepEqual(fs.readdirSync(dir), [], signal);
+    assert.equal(r.code, code);
+  }
+});
