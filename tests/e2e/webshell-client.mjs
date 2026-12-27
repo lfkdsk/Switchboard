@@ -42,3 +42,20 @@ test("a session list already in flight does not drop a just-opened tab", () => w
   assert.notEqual(host.input[0].sid, first, "keystrokes went to the other shell");
   assert.equal(await tabs(page), 2);
 }));
+
+test("a session list already in flight does not resurrect a closed tab", () => withHost({}, async (host, open) => {
+  const page = await open(); await connected(page);
+  await until(() => host.sessions.size === 1, "first shell");
+  await page.click("#newTab"); await until(() => host.sessions.size === 2, "second shell");
+  await until(async () => (await tabs(page)) === 2, "two tabs");
+  const stale = host.list();
+  host.autoList = false;
+  const closing = [...host.sessions.keys()][1], opens = host.of("open").length;
+  await page.locator("#tabbar .tab .x").nth(1).click();
+  await until(() => host.of("close").length === 1, "close");
+  host.send(stale); // generated before the daemon saw the close
+  await delay(300);
+  assert.equal(await tabs(page), 1);
+  assert.equal(host.of("open").slice(opens).filter((m) => m.sid === closing).length, 0, "reopened a closed shell");
+  assert.equal(host.sessions.has(closing), false);
+}));

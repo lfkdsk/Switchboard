@@ -852,6 +852,7 @@
     // visitor sessions for supervision. Nothing is persisted in browser storage.
     const shells = new Map(); // sid -> { term, fit, host, tab, label, opened, offset, rendered, replay }
     let activeSid = null, bootstrapped = false;
+    const closedSids = new Set(); // closed on this connection; a list in flight may still name them
     const uploads = new Map(), downloads = new Map();
     const historyRequests = new Map();
     const historyView = {
@@ -992,6 +993,7 @@
     }
     function newShell() { const sid = crypto.randomUUID(); ensureShell(sid).unlisted = true; activate(sid); }
     function closeShell(sid) {
+      if (ws && ws.readyState === WebSocket.OPEN) closedSids.add(sid);
       sendJson({ type: "close", sid });
       removeShell(sid);
     }
@@ -1147,6 +1149,7 @@
       // daemon restart are adopted in directory order: sort so tabs stay put.
       const ordered = [...listArr].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
       for (const e of ordered) {
+        if (closedSids.has(e.sid)) continue; // re-attaching would start a new shell
         ids.add(e.sid);
         const sh = ensureShell(e.sid);
         const cwdLabel = e.cwd ? e.cwd.split("/").filter(Boolean).pop() || "/" : "shell";
@@ -1186,6 +1189,7 @@
       sock.onopen = () => {
         if (!current()) return;
         awaitingInitialDaemonState = true;
+        closedSids.clear();
         daemonFeatures = null;
         capabilitiesId = crypto.randomUUID();
         sendJson({ type: "capabilities", id: capabilitiesId });
@@ -1316,6 +1320,7 @@
             const initialDaemonState = awaitingInitialDaemonState;
             awaitingInitialDaemonState = false;
             if (m.event === "daemon-online" && !initialDaemonState) {
+              closedSids.clear();
               for (const sh of shells.values()) sh.opened = false;
               for (const [sid, sh] of shells) attachShell(sid, sh);
               sendJson({ type: "list-sessions" });
