@@ -259,11 +259,14 @@ export class Circuit extends DurableObject {
     }
   }
 
-  webSocketError(ws, error) {
+  async webSocketError(ws, error) {
     const att = ws.deserializeAttachment() || {};
     console.error("[circuit] socket error", {
       role: att.role || null, machine: att.machineId || null, error: error?.message || String(error),
     });
+    // A protocol error or oversized frame ends the socket without a
+    // webSocketClose, so the departure has to be handled here.
+    await this.webSocketClose(ws, 1011, "socket error");
   }
 
   liveDaemon() {
