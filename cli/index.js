@@ -1655,10 +1655,7 @@ function endClientRequests(principal) {
       activeUploads.delete(id);
     }
     const running = activeExecs.get(id);
-    if (running && !running.detached) {
-      running.abandoned = true;
-      killExec(id, "SIGTERM");
-    }
+    if (running && !running.detached) abandonExec(id, running);
     requestRoutes.delete(id);
   }
 }
@@ -1998,7 +1995,7 @@ function connect() {
       }
       if (!msg.online) {
         tcpTarget.closeAll();
-        for (const [id, running] of activeExecs) if (!running.detached) killExec(id, "SIGTERM");
+        for (const [id, running] of activeExecs) if (!running.detached) abandonExec(id, running);
       }
       return;
     }
@@ -2026,7 +2023,7 @@ function connect() {
     // Attached exec dies with its caller; detached jobs keep writing to disk
     // and remain queryable after the relay connection comes back.
     for (const [id, running] of activeExecs) {
-      if (!running.detached) { running.abandoned = true; killExec(id, "SIGTERM"); }
+      if (!running.detached) abandonExec(id, running);
     }
     log(`[relay] disconnected, retrying in ${reconnectDelay}ms`);
     emitStatus("disconnected", { code, retryInMs: reconnectDelay });
@@ -2343,8 +2340,7 @@ function startExec(msg, principal = null) {
       if (!ws || ws.readyState !== WebSocket.OPEN ||
           (scopedSessions() && !ownsRequest(principal, id))) {
         const running = activeExecs.get(id);
-        if (running) running.abandoned = true;
-        killExec(id);
+        if (running) abandonExec(id, running);
         return;
       }
       stream.pause();
@@ -2448,6 +2444,19 @@ function killExec(id, signal) {
     if (process.platform === "win32") child.kill(sig);
     else process.kill(-child.pid, sig);
   } catch { try { child.kill(sig); } catch {} }
+}
+
+// The caller of an attached command is gone. Ask it to stop, then insist: one
+// that ignores SIGTERM would otherwise run on unseen and hold one of the
+// MAX_EXECS slots until the daemon restarts.
+const ABANDONED_EXEC_GRACE_MS = 5000;
+function abandonExec(id, running) {
+  if (running.abandoned) return;
+  running.abandoned = true;
+  killExec(id, "SIGTERM");
+  setTimeout(() => {
+    if (activeExecs.get(id) === running) killExec(id, "SIGKILL");
+  }, ABANDONED_EXEC_GRACE_MS).unref();
 }
 
 function killExecForPrincipal(id, signal, principal) {

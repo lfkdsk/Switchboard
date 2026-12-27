@@ -120,3 +120,12 @@ test("shell fails when the remote shell could not be opened", async (t) => {
   const r = await f.client(["shell", "test"]).done;
   assert.equal(r.code, 255);
 });
+
+test("a command that ignores SIGTERM does not outlive a caller that went away", async (t) => {
+  const f = await cliRelay(t);
+  const child = f.exec(["trap '' TERM INT HUP; echo $$; while :; do sleep 0.2; done"]);
+  const pid = Number(await once(child.stdout, "data").then(([d]) => d.toString()));
+  child.kill("SIGKILL");
+  try { await until(() => !alive(pid), "remote command to stop", 9000); }
+  finally { try { process.kill(-pid, "SIGKILL"); } catch {} }
+});
