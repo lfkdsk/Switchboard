@@ -43,7 +43,7 @@ export async function cliRelay(t, { env: extraEnv = {} } = {}) {
     JSON.stringify({ agentToken: "test-token", machineId: "test-node" }));
   const state = {
     daemon: null, nonce: null, connections: 0,
-    acceptClient: () => true, // may return a promise; holds the handshake
+    acceptClient: () => true, // (socket) => may return a promise to hold the handshake, or destroy it
     toClient: () => true, // (message, ws) => false drops the frame
     toDaemon: () => true,
   };
@@ -59,7 +59,8 @@ export async function cliRelay(t, { env: extraEnv = {} } = {}) {
   const control = (msg) => { if (state.daemon?.readyState === 1) state.daemon.send(JSON.stringify({ type: "_relay", ...msg })); };
   server.on("upgrade", async (req, socket, head) => {
     const role = new URL(req.url, "http://localhost").searchParams.get("role");
-    if (role !== "daemon") await state.acceptClient();
+    if (role !== "daemon") await state.acceptClient(socket);
+    if (socket.destroyed) return;
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req));
   });
   wss.on("connection", (ws, req) => {

@@ -298,3 +298,11 @@ test("a malformed frame from a client does not take the daemon down", async (t) 
   const r = await f.exec(["echo still here"]).done;
   assert.equal(r.stdout.toString(), "still here\n");
 });
+
+test("exec says why when its connection to the relay fails", async (t) => {
+  const f = await cliRelay(t);
+  f.state.acceptClient = (socket) => socket.destroy();
+  const r = await f.exec(["echo hi"]).done;
+  assert.equal(r.code, 255);
+  assert.match(r.stderr, /Connection failed/);
+});

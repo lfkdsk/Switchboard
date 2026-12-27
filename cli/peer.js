@@ -415,7 +415,7 @@ async function cmdExec(ctx, opts) {
     if (!started) return finish(130);
     send({ type: "exec-kill", id, signal: "SIGINT" });
   });
-  ws.on("error", () => { if (!finished && !timingOut) finish(255); });
+  ws.on("error", (e) => { if (!finished && !timingOut) finish(255, `\nConnection failed: ${e.message}.`); });
   watchLink(ctx, ws, (reason) => { if (!timingOut) finish(255, `\nConnection lost before the command finished: ${reason}.`); });
 }
 
