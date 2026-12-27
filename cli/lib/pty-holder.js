@@ -428,8 +428,15 @@ async function runHolder(config) {
     clearTimeout(leaseTimer);
     leaseTimer = null;
     if (closing || clients.size || graceMs === 0) return;
-    leaseTimer = setTimeout(terminateShell, graceMs);
-    leaseTimer.unref?.();
+    // Same bounded steps as armAccessExpiry: an oversized delay fires at once.
+    const deadline = Date.now() + graceMs;
+    const wait = () => {
+      const remaining = deadline - Date.now();
+      leaseTimer = setTimeout(remaining > MAX_TIMER_DELAY_MS ? wait : terminateShell,
+        Math.min(remaining, MAX_TIMER_DELAY_MS));
+      leaseTimer.unref?.();
+    };
+    wait();
   };
   const renewLease = () => {
     clearTimeout(leaseTimer);

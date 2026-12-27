@@ -328,9 +328,6 @@ if (args.help) { printHelp(); process.exit(0); }
 if (args.version) { console.log(pkg.version); process.exit(0); }
 if (sub === null) { printCommandRequired(); process.exit(1); }
 
-const SERVER = (args.server || process.env.SWITCHBOARD_SERVER || process.env.WEBTERM_SERVER || DEFAULT_SERVER)
-  .replace(/\/+$/, "");
-
 // ---- account config (~/.switchboard/config.json) -------------------------
 const CONFIG_DIR = path.join(os.homedir(), ".switchboard");
 const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
@@ -341,6 +338,17 @@ function saveConfig(cfg) {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
   } catch (e) { logErr("could not save config: " + e.message); }
 }
+
+// The saved credential is only valid on the relay that issued it, so a run that
+// is going to present it dials that one unless told otherwise.
+function savedServer() {
+  if (sub === "login" || args.token) return null;
+  const c = loadConfig();
+  return c.agentToken ? c.server : null;
+}
+const SERVER = (args.server || process.env.SWITCHBOARD_SERVER || process.env.WEBTERM_SERVER ||
+  savedServer() || DEFAULT_SERVER).replace(/\/+$/, "");
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function openBrowser(url) {
   const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? 'start ""' : "xdg-open";
@@ -424,6 +432,9 @@ function peerContext() {
 
 function doPeer() {
   const ctx = peerContext();
+  // `switchboard exec … | head`: the reader leaving is normal. End the way
+  // SIGPIPE ends a local command; the target stops its side when we hang up.
+  process.stdout.on("error", (e) => { if (e.code !== "EPIPE") throw e; process.exit(141); });
   const run = (p) => p.catch((e) => { console.error("\n" + ((e && e.message) || e) + "\n"); process.exit(1); });
 
   if (sub === "nodes" || sub === "ls") return run(peer.cmdNodes(ctx, { json: !!args.json }));
@@ -1096,6 +1107,12 @@ function sendSessionEvent(s, message) {
   }
 }
 
+// The screen model allocates cols × rows cells. A size taken at its word (a
+// client measuring a hidden terminal, or a hostile one) would have the shell's
+// holder — or, without holders, this daemon — spin in that allocation for good.
+const MAX_TERMINAL_SIZE = 1000;
+const terminalSize = (n) => (n > MAX_TERMINAL_SIZE ? MAX_TERMINAL_SIZE : n);
+
 function resizeSession(s, cols, rows) {
   if (!(cols > 0 && rows > 0)) return;
   try { s.pty.resize(cols, rows); } catch {}
@@ -1459,11 +1476,18 @@ function scheduleSessionCleanup(sid) {
   if (!s) return;
   if (s.graceTimer) clearTimeout(s.graceTimer);
   if (SESSION_GRACE_MS === 0) { s.graceTimer = null; return; }
-  s.graceTimer = setTimeout(() => {
-    log(`[session ${sid}] no reconnect within grace window, closing`);
-    killSession(sid);
-  }, SESSION_GRACE_MS);
-  s.graceTimer.unref?.();
+  // Node fires a timer longer than ~24.8 days at once, which would close the
+  // shell the moment its last window left. Wait in bounded steps instead.
+  const deadline = Date.now() + SESSION_GRACE_MS;
+  const arm = () => {
+    s.graceTimer = setTimeout(() => {
+      if (Date.now() < deadline) return arm();
+      log(`[session ${sid}] no reconnect within grace window, closing`);
+      killSession(sid);
+    }, Math.min(deadline - Date.now(), MAX_TIMER_DELAY_MS));
+    s.graceTimer.unref?.();
+  };
+  arm();
 }
 function cancelSessionCleanup(sid) {
   const s = sessions.get(sid);
@@ -1505,6 +1529,9 @@ async function stopDaemon(code) {
   }
   try { await sessionLog?.closeAll({ status: "interrupted", error: "daemon stopped" }); }
   catch (e) { logErr("could not flush session logs: " + e.message); }
+  discardBrowserUploads();
+  // Exiting now means no `close` handler will run to clean these up.
+  for (const tempPath of stagedUploads) try { fs.unlinkSync(tempPath); } catch {}
   process.exit(code);
 }
 
@@ -1648,6 +1675,15 @@ function adoptLegacyOwnership(ownerAccountId) {
   if (migratedJobs) log(`[jobs] assigned ${migratedJobs} legacy job record(s) to the machine owner`);
 }
 
+// These are written under their final name, so a truncated one passes for real.
+function discardBrowserUploads() {
+  for (const upload of activeUploads.values()) {
+    upload.stream.destroy();
+    try { fs.unlinkSync(upload.finalPath); } catch {}
+  }
+  activeUploads.clear();
+}
+
 function endClientRequests(principal) {
   for (const [id, route] of requestRoutes) {
     if (!sameClient(route, principal)) continue;
@@ -1661,10 +1697,7 @@ function endClientRequests(principal) {
       activeUploads.delete(id);
     }
     const running = activeExecs.get(id);
-    if (running && !running.detached) {
-      running.abandoned = true;
-      killExec(id, "SIGTERM");
-    }
+    if (running && !running.detached) abandonExec(id, running);
     requestRoutes.delete(id);
   }
 }
@@ -1812,9 +1845,22 @@ function handleSessionInput(principal, data) {
   }
 }
 
+// A frame is whatever the other end chose to send. One with a field of the
+// wrong type must be dropped, not thrown out of the socket handler: that would
+// end the daemon and every shell and command it is serving.
 function handleBrowserControl(principal, msg) {
+  try { dispatchBrowserControl(principal, msg); }
+  catch (e) { logErr(`[relay] dropped a malformed frame: ${e.message}`); }
+}
+
+function dispatchBrowserControl(principal, msg) {
   if (!rememberPrincipalAccessExpiry(principal)) return;
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
+  // Every client names these with strings, and they are used as map keys, in
+  // paths and in replies long after this call has returned.
+  for (const key of ["id", "sid", "job"]) {
+    if (msg[key] != null && typeof msg[key] !== "string") return;
+  }
   const initialRequest = new Set([
     "fs", "tcp-open",
     "capabilities", "exec", "dl-open", "job-list", "job-read", "job-get",
@@ -1832,7 +1878,7 @@ function handleBrowserControl(principal, msg) {
       sendCtl({ type: "capabilities", id: msg.id, version: pkg.version, features: PROTOCOL_FEATURES });
       break;
     case "open": {
-      void openSession(principal, msg.sid, msg.cols, msg.rows).then((session) => {
+      void openSession(principal, msg.sid, terminalSize(msg.cols), terminalSize(msg.rows)).then((session) => {
         replaySession(session.storageId, session, msg, principal);
         sendStats();
       }).catch((error) => {
@@ -1846,7 +1892,7 @@ function handleBrowserControl(principal, msg) {
     case "resize": {
       if (!(msg.cols > 0 && msg.rows > 0)) break;
       const found = findSession(principal, msg.sid, false, "resize");
-      if (found) resizeSession(found.session, msg.cols, msg.rows);
+      if (found) resizeSession(found.session, terminalSize(msg.cols), terminalSize(msg.rows));
       break;
     }
     case "client-gone": break;
@@ -1977,6 +2023,7 @@ function connect() {
     }
     let msg;
     try { msg = JSON.parse(text); } catch { return; }
+    if (!msg || typeof msg !== "object") return;
     if (msg.type === "_relay") {
       handleRelayControl(msg);
       return;
@@ -2004,7 +2051,7 @@ function connect() {
       }
       if (!msg.online) {
         tcpTarget.closeAll();
-        for (const [id, running] of activeExecs) if (!running.detached) killExec(id, "SIGTERM");
+        for (const [id, running] of activeExecs) if (!running.detached) abandonExec(id, running);
       }
       return;
     }
@@ -2027,12 +2074,11 @@ function connect() {
     tcpTarget.closeAll();
     for (const stream of activeDownloads.values()) stream.destroy();
     activeDownloads.clear();
-    for (const up of activeUploads.values()) up.stream.destroy();
-    activeUploads.clear();
+    discardBrowserUploads();
     // Attached exec dies with its caller; detached jobs keep writing to disk
     // and remain queryable after the relay connection comes back.
     for (const [id, running] of activeExecs) {
-      if (!running.detached) { running.abandoned = true; killExec(id, "SIGTERM"); }
+      if (!running.detached) abandonExec(id, running);
     }
     log(`[relay] disconnected, retrying in ${reconnectDelay}ms`);
     emitStatus("disconnected", { code, retryInMs: reconnectDelay });
@@ -2101,7 +2147,7 @@ function startUpload(id, sid, name, principal) {
   }
   getShellCwd(found.storageId, (dir) => {
     if (scopedSessions() && !ownsRequest(principal, id)) return;
-    const safe = path.basename(String(name || "")).trim() || "upload";
+    const safe = path.basename(typeof name === "string" ? name : "").trim() || "upload";
     let opened;
     try {
       opened = openUniqueFile(dir, safe);
@@ -2140,7 +2186,7 @@ function endUpload(id) {
 
 // Stream a host file to the browser as base64 chunks, with backpressure.
 function startDownload(id, rawPath, relativeToHome = false, principal = null) {
-  if (!rawPath) {
+  if (!rawPath || typeof rawPath !== "string") {
     sendRequestCtl({ type: "dl-error", id, message: "no path given" }, principal);
     return;
   }
@@ -2219,6 +2265,11 @@ function cancelDownload(id) {
 // should receive the ssh-like hangup, while detached jobs keep writing to disk.
 const activeExecs = new Map();
 const MAX_EXECS = 8;
+const stagedUploads = new Set(); // temp paths of cp uploads not yet renamed or removed
+function discardUpload(upload) {
+  stagedUploads.delete(upload.tempPath);
+  try { fs.unlinkSync(upload.tempPath); } catch {}
+}
 
 function execFail(id, message, principal = null) {
   sendRequestCtl({ type: "exec-exit", id, code: 126, error: message }, principal);
@@ -2237,6 +2288,8 @@ function startExec(msg, principal = null) {
 
   let cwd = msg.cwd ? String(msg.cwd) : os.homedir();
   if (cwd === "~" || cwd.startsWith("~/")) cwd = path.join(os.homedir(), cwd.slice(1));
+  // Not from wherever the daemon happened to be started.
+  cwd = path.resolve(os.homedir(), cwd);
   let selectedShell = msg.shell ? String(msg.shell) : SHELL;
   // An absent flag preserves the behaviour expected by older clients. New
   // clients send false explicitly, so --login is an actual per-command choice.
@@ -2255,15 +2308,21 @@ function startExec(msg, principal = null) {
       const parent = path.dirname(destination);
       const parentStat = fs.statSync(parent);
       if (!parentStat.isDirectory()) throw new Error(`target parent is not a directory: ${parent}`);
+      let mode = null;
       try {
-        if (fs.statSync(destination).isDirectory()) throw new Error(`target is a directory: ${destination}`);
+        const existing = fs.statSync(destination);
+        if (existing.isDirectory()) throw new Error(`target is a directory: ${destination}`);
+        // Renaming over a device or a pipe would replace it (think /dev/null as root).
+        if (!existing.isFile()) throw new Error(`target is not a regular file: ${destination}`);
+        mode = existing.mode & 0o777;
       } catch (e) {
         if (e.code !== "ENOENT") throw e;
       }
-      const tempPath = path.join(parent, `.${path.basename(destination)}.switchboard-${id}.part`);
+      const tempPath = path.join(parent, `.switchboard-${id}.part`);
       const fd = fs.openSync(tempPath, "wx", 0o600);
       fs.closeSync(fd);
-      upload = { destination, tempPath, expected: null };
+      stagedUploads.add(tempPath);
+      upload = { destination, tempPath, mode, expected: null };
       if (process.platform === "win32") {
         selectedShell = "powershell.exe";
         const encodedPath = Buffer.from(tempPath, "utf16le").toString("base64");
@@ -2289,7 +2348,7 @@ function startExec(msg, principal = null) {
         ownerAccountId: scopedSessions() ? principal.accountId : null,
       });
     } catch (e) {
-      if (upload) try { fs.unlinkSync(upload.tempPath); } catch {}
+      if (upload) discardUpload(upload);
       return execFail(id, e.message, principal);
     }
   }
@@ -2305,7 +2364,7 @@ function startExec(msg, principal = null) {
       stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (e) {
-    if (upload) try { fs.unlinkSync(upload.tempPath); } catch {}
+    if (upload) discardUpload(upload);
     if (job) void jobStore.finish(id, { status: "failed", error: e.message });
     return execFail(id, e.message, principal);
   }
@@ -2344,8 +2403,7 @@ function startExec(msg, principal = null) {
       if (!ws || ws.readyState !== WebSocket.OPEN ||
           (scopedSessions() && !ownsRequest(principal, id))) {
         const running = activeExecs.get(id);
-        if (running) running.abandoned = true;
-        killExec(id);
+        if (running) abandonExec(id, running);
         return;
       }
       stream.pause();
@@ -2364,7 +2422,7 @@ function startExec(msg, principal = null) {
 
   child.on("error", (e) => {
     if (!activeExecs.delete(id)) return;
-    if (upload) try { fs.unlinkSync(upload.tempPath); } catch {}
+    if (upload) discardUpload(upload);
     const message = e.code === "ENOENT" ? `shell or working directory not found (${selectedShell}, ${cwd})` : e.message;
     if (detached) void jobStore.finish(id, { status: "failed", error: message });
     else execFail(id, message, principal);
@@ -2377,21 +2435,25 @@ function startExec(msg, principal = null) {
     if (upload) {
       try {
         if (running.uploadProtocolError) {
-          try { fs.unlinkSync(upload.tempPath); } catch {}
+          discardUpload(upload);
           error = running.uploadProtocolError.message;
           code = 1;
         } else if (code !== 0 || signal) {
-          try { fs.unlinkSync(upload.tempPath); } catch {}
+          discardUpload(upload);
           error = "upload failed; partial target was removed";
         } else {
           sha256 = await verifyUploadedFile(upload.tempPath, upload.expected);
+          // The rename below swaps the file itself, so carry the old mode over:
+          // a replaced script must stay executable, a served page readable.
+          if (upload.mode != null) fs.chmodSync(upload.tempPath, upload.mode);
           if (process.platform === "win32") {
             try { fs.unlinkSync(upload.destination); } catch (e) { if (e.code !== "ENOENT") throw e; }
           }
           fs.renameSync(upload.tempPath, upload.destination);
+          stagedUploads.delete(upload.tempPath);
         }
       } catch (e) {
-        try { fs.unlinkSync(upload.tempPath); } catch {}
+        discardUpload(upload);
         error = e.message;
         code = 1;
       }
@@ -2446,6 +2508,19 @@ function killExec(id, signal) {
     if (process.platform === "win32") child.kill(sig);
     else process.kill(-child.pid, sig);
   } catch { try { child.kill(sig); } catch {} }
+}
+
+// The caller of an attached command is gone. Ask it to stop, then insist: one
+// that ignores SIGTERM would otherwise run on unseen and hold one of the
+// MAX_EXECS slots until the daemon restarts.
+const ABANDONED_EXEC_GRACE_MS = 5000;
+function abandonExec(id, running) {
+  if (running.abandoned) return;
+  running.abandoned = true;
+  killExec(id, "SIGTERM");
+  setTimeout(() => {
+    if (activeExecs.get(id) === running) killExec(id, "SIGKILL");
+  }, ABANDONED_EXEC_GRACE_MS).unref();
 }
 
 function killExecForPrincipal(id, signal, principal) {

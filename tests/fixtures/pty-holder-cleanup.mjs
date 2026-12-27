@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import net from "node:net";
+import path from "node:path";
 import holderModule from "../../cli/lib/pty-holder.js";
 
 const { holderSocketPath, runHolder } = holderModule;
@@ -26,7 +27,11 @@ async function main() {
   const replacement = net.createServer();
   await new Promise((resolve, reject) => {
     replacement.once("error", reject);
-    replacement.listen(socketPath, resolve);
+    // Bind the way the holder does, by a relative name: a socket address holds
+    // about 104 bytes, and a longer absolute path (a deep TMPDIR) is silently
+    // cut short, which creates the socket under another name.
+    process.chdir(path.dirname(socketPath));
+    replacement.listen(path.basename(socketPath), resolve);
   });
   cleanup();
   const socketExists = fs.existsSync(socketPath);

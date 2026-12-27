@@ -640,3 +640,21 @@ test("one unreadable session record cannot stop the store from loading the rest"
   assert.equal(store.read("good-session", { from: 0, len: 10 }).data.toString(), "GOOD");
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("output with no line break does not accumulate in the recorder", async () => {
+  // `cat` of a large one-line file: the line was remembered whole, grew with
+  // every byte, and at V8's string limit (~512 MiB) append() threw and took
+  // the shell's owner down with it.
+  const { store } = tempStore();
+  const log = store.open("one-long-line", { cols: 80, rows: 24 });
+  const chunk = Buffer.alloc(1024 * 1024, 0x79);
+  for (let i = 0; i < 8; i++) if (!log.append(chunk)) await log.drain();
+  log.append(Buffer.from("\x1b[?" + "1".repeat(1024 * 1024))); // an escape that never ends
+  const scan = store.active.get("one-long-line").altScan;
+  assert.ok(scan.line.length <= 64 * 1024, `remembered ${scan.line.length} characters of one line`);
+  assert.ok(scan.pending.length <= 16, `kept ${scan.pending.length} characters of an unfinished escape`);
+  // What the line is remembered for still works: naming the full-screen program.
+  log.append(Buffer.from("\r\n$ vim notes.txt\r\n\x1b[?1049h"));
+  assert.equal(scan.active?.application, "vim");
+  await log.close({ exitCode: 0 });
+});

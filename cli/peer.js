@@ -29,11 +29,17 @@ const {
 } = require("./lib/session-text");
 const { finalizeDownload, parseCopyOperands, removeFile } = require("./lib/peer-utils");
 const net = require("node:net");
+const { constants: { signals: SIGNALS } } = require("node:os");
 const { bridge, parseSpec, LOOPBACK, VERSION_ERROR } = require("./lib/tcp-forward");
 
 const CAPABILITY_TIMEOUT_MS = 2000;
 const PROGRESS_MIN_BYTES = 1024 * 1024;
 const WS_OPEN = 1;
+const LINK_CHECK_MS = 10000;
+const LINK_MAX_UNANSWERED = 3;
+// Same deadline the daemon gives its own dial: a TCP connection that opens but
+// never completes the upgrade has no other limit.
+const HANDSHAKE_TIMEOUT_MS = 15000;
 
 // ---- talking to the relay ------------------------------------------------
 async function fetchNodes(ctx) {
@@ -61,7 +67,16 @@ async function fetchNodes(ctx) {
   try { body = await r.json(); } catch { fail(`${ctx.server} didn't answer with JSON — is that the right relay?`); }
   // The relay's clock stamped last_seen, so measure "ago" against the relay's
   // now — not ours. Two machines are rarely in sync to the second.
-  return { nodes: body.nodes || [], skew: Date.now() - (body.now || Date.now()) };
+  return { nodes: (body.nodes || []).map(printableNode), skew: Date.now() - (body.now || Date.now()) };
+}
+
+// A machine reports its own name, platform and arch, and a shared one belongs
+// to somebody else. They end up on this terminal, so control characters (an
+// escape sequence could repaint the list, or hide "shared by") are replaced.
+function printableNode(node) {
+  const clean = (v) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?") : v);
+  return { ...node, name: clean(node.name), platform: clean(node.platform), arch: clean(node.arch),
+    owner_login: clean(node.owner_login) };
 }
 
 // ws's close() waits up to 30s for the peer's close frame before giving up on
@@ -72,6 +87,31 @@ async function fetchNodes(ctx) {
 function hangUp(ws) {
   try { ws.close(); } catch {}
   setTimeout(() => { try { ws.terminate(); } catch {} }, 500).unref();
+}
+
+// After the laptop slept or changed networks a TCP connection can be dead
+// without either end having closed it; a command that only listens would then
+// wait for ever. The relay edge answers a bare "ping" (as it does for the
+// daemon), so give up once several in a row went unanswered. Checks are counted
+// rather than timed: waking up must not condemn a link that is still fine. An
+// upload draining over a slow uplink counts as life too.
+function watchLink(ctx, ws, onDead) {
+  let unanswered = 0;
+  let buffered = 0;
+  ws.on("message", () => { unanswered = 0; });
+  const timer = setInterval(() => {
+    if (ws.readyState !== WS_OPEN) return;
+    if (ws.bufferedAmount < buffered) unanswered = 0;
+    buffered = ws.bufferedAmount;
+    if (unanswered >= LINK_MAX_UNANSWERED) {
+      clearInterval(timer);
+      onDead("the relay link stopped responding");
+      return;
+    }
+    unanswered++;
+    ws.send("ping");
+  }, ctx.linkCheckMs || LINK_CHECK_MS);
+  timer.unref();
 }
 
 // A relay upgrade can fail with a 5xx for a few seconds while the machine's
@@ -85,7 +125,10 @@ function peerSocket(ctx, machineId, onFailure) {
   const url = ctx.server.replace(/^http/, "ws") + "/ws?role=browser&machine=" + encodeURIComponent(machineId);
   const Socket = ctx.WebSocket || require("ws");
   const delays = ctx.handshakeRetryDelays || HANDSHAKE_RETRY_DELAYS_MS;
-  return new PeerSocket(() => new Socket(url, { headers: { "x-switchboard-agent": ctx.agentToken } }), {
+  return new PeerSocket(() => new Socket(url, {
+    headers: { "x-switchboard-agent": ctx.agentToken },
+    handshakeTimeout: ctx.handshakeTimeoutMs || HANDSHAKE_TIMEOUT_MS,
+  }), {
     delays, onFailure, notify: ctx.notify || ((line) => console.error(line)),
   });
 }
@@ -281,6 +324,7 @@ async function cmdExec(ctx, opts) {
   const ws = peerSocket(ctx, node.machine_id);
   const id = crypto.randomUUID();
   let finished = false;
+  let started = false; // the command has been handed to the target
   let timingOut = false;
 
   const send = (obj) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(obj)); };
@@ -292,7 +336,10 @@ async function cmdExec(ctx, opts) {
     // here would truncate whatever stdout has not yet flushed to a pipe.
     process.exitCode = code;
     clearTimeout(timer);
-    try { process.stdin.pause(); } catch {}
+    // pause() alone is not enough once the stdin handler below has paused the
+    // stream from inside its own "data" event: Node goes on reading the pipe,
+    // and an open, idle one would keep this process alive.
+    try { process.stdin.pause(); process.stdin.unref?.(); } catch {}
     hangUp(ws);
   };
 
@@ -308,7 +355,7 @@ async function cmdExec(ctx, opts) {
       finish(124, `\nTimed out after ${opts.timeout}s.` + (guiBlocked
         ? "\nhint: target may be blocked on a GUI permission dialog (UserNotificationCenter is running)"
         : ""));
-    }, opts.timeout * 1000)
+    }, Math.min(opts.timeout * 1000, 0x7fffffff)) // Node fires a longer timer at once
     : null;
 
   ws.on("open", () => {
@@ -317,12 +364,20 @@ async function cmdExec(ctx, opts) {
     // leave `switchboard exec box -- ls` waiting on a human who has nothing to type.
     const piped = !process.stdin.isTTY && !opts.detach;
     const start = () => {
+      if (finished || timingOut) return;
+      started = true;
       send({
         type: "exec", id, cmd: opts.command, cwd: opts.cwd || null, stdin: piped,
         login: !!opts.login, shell: opts.shell || null, detach: !!opts.detach,
       });
       if (piped && !opts.detach) {
-        process.stdin.on("data", (d) => send({ type: "exec-stdin", id, data: d.toString("base64") }));
+        process.stdin.on("data", (d) => {
+          send({ type: "exec-stdin", id, data: d.toString("base64") });
+          // A disk reads faster than a link sends; don't hold the whole input here.
+          if (ws.bufferedAmount < 1024 * 1024) return;
+          process.stdin.pause();
+          socketDrain(ws).then(() => { if (!finished) process.stdin.resume(); }, () => {});
+        });
         process.stdin.on("end", () => send({ type: "exec-stdin-end", id }));
       }
     };
@@ -374,9 +429,12 @@ async function cmdExec(ctx, opts) {
   let interrupts = 0;
   process.on("SIGINT", () => {
     if (++interrupts >= 2) process.exit(130);
+    // Nothing is running over there yet, so there is nothing to pass this on to.
+    if (!started) return finish(130);
     send({ type: "exec-kill", id, signal: "SIGINT" });
   });
-  ws.on("error", () => { if (!finished && !timingOut) finish(255); });
+  ws.on("error", (e) => { if (!finished && !timingOut) finish(255, `\nConnection failed: ${e.message}.`); });
+  watchLink(ctx, ws, (reason) => { if (!timingOut) finish(255, `\nConnection lost before the command finished: ${reason}.`); });
 }
 
 // ---- switchboard cp ------------------------------------------------------
@@ -412,11 +470,19 @@ async function downloadFile(ctx, node, spec) {
     let temp = null;
     let output = null;
     let destination = local;
+    let mode = null; // of the file being replaced, if there is one
     let total = 0;
     let received = 0;
     let settled = false;
     const hash = crypto.createHash("sha256");
     const send = (obj) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(obj)); };
+    // Dying on a signal skips done(), and the staged file with it.
+    const onSignal = (signal) => {
+      if (temp) try { fs.unlinkSync(temp); } catch {}
+      process.exit(128 + SIGNALS[signal]);
+    };
+    const interrupts = ["SIGINT", "SIGTERM", "SIGHUP"];
+    for (const signal of interrupts) process.on(signal, onSignal);
     const done = async (error) => {
       if (settled) return;
       settled = true;
@@ -427,6 +493,7 @@ async function downloadFile(ctx, node, spec) {
         await new Promise((closed) => { stream.once("close", closed); stream.destroy(); });
       }
       if (temp) await removeFile(temp).catch(() => {});
+      for (const signal of interrupts) process.off(signal, onSignal);
       hangUp(ws);
       error ? reject(error) : resolve();
     };
@@ -448,7 +515,8 @@ async function downloadFile(ctx, node, spec) {
           let existing = null;
           try { existing = fs.statSync(destination); } catch (e) { if (e.code !== "ENOENT") throw e; }
           if (existing?.isDirectory()) throw new Error(`local destination is a directory: ${destination}`);
-          temp = path.join(path.dirname(destination), `.${path.basename(destination)}.switchboard-${id}.part`);
+          mode = existing ? existing.mode & 0o777 : null;
+          temp = path.join(path.dirname(destination), `.switchboard-${id}.part`);
           output = fs.createWriteStream(temp, { flags: "wx", mode: 0o600 });
           output.on("error", done);
           return;
@@ -472,6 +540,7 @@ async function downloadFile(ctx, node, spec) {
           output = null;
           if (received !== total) throw new Error(`download was incomplete (${received} of ${total} bytes)`);
           const actual = hash.digest("hex");
+          if (mode != null) await fs.promises.chmod(temp, mode);
           await finalizeDownload(temp, destination, m.sha256, actual);
           temp = null;
           finishProgress("download", received, total);
@@ -480,6 +549,7 @@ async function downloadFile(ctx, node, spec) {
       } catch (e) { await done(e); }
     });
     ws.on("close", () => { if (!settled) void done(new Error("connection closed before the download finished")); });
+    watchLink(ctx, ws, (reason) => void done(new Error(`connection lost before the download finished: ${reason}`)));
   });
 }
 
@@ -568,6 +638,7 @@ async function uploadFile(ctx, node, spec) {
       }
     });
     ws.on("close", () => { if (!settled) done(new Error("connection closed before the upload finished")); });
+    watchLink(ctx, ws, (reason) => done(new Error(`connection lost before the upload finished: ${reason}`)));
   });
 }
 
@@ -951,7 +1022,10 @@ async function cmdShell(ctx, opts) {
 
   const restore = () => {
     if (raw) { try { process.stdin.setRawMode(false); } catch {} raw = false; }
-    try { process.stdin.pause(); } catch {}
+    // Ctrl-] arrives through stdin's own "data" event, and a pipe paused from
+    // in there goes on being read: without the unref, a caller that keeps the
+    // pipe open would keep a detached client from exiting.
+    try { process.stdin.pause(); process.stdin.unref?.(); } catch {}
   };
   const leave = (msg, code = 0) => {
     restore();
@@ -1043,7 +1117,11 @@ async function cmdShell(ctx, opts) {
         startSession();
         break;
       case "exit":
-        if (m.sid === sid) leave(`[remote shell exited ${m.code}]`, m.code || 0);
+        // No code means the target never got the shell running, or lost it.
+        if (m.sid === sid) {
+          if (m.code == null) leave("[remote shell failed to start or was lost]", 255);
+          else leave(`[remote shell exited ${m.code}]`, m.code);
+        }
         break;
       case "_relay":
         if (m.event === "daemon-offline") leave(`[${name} went offline]`, 255);
@@ -1054,7 +1132,9 @@ async function cmdShell(ctx, opts) {
     }
   });
 
-  ws.on("close", () => { restore(); process.exit(process.exitCode || 0); });
+  // Only an unexpected close gets here: leave() hangs up first, which mutes this.
+  ws.on("close", () => leave(`[connection to ${name} closed]`, 255));
+  watchLink(ctx, ws, (reason) => leave(`[connection to ${name} lost: ${reason}]`, 255));
   process.on("exit", restore);
 }
 
@@ -1075,7 +1155,11 @@ function requireCapabilities(ws, send, required, purpose) {
   return new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
       cleanup();
-      reject(new Error(required.includes("tcp-v1") ? VERSION_ERROR : `Target daemon is too old for ${purpose}; update Switchboard on the target machine.`));
+      // Silence is ambiguous: only very old daemons never answer, but a busy
+      // machine or a slow link looks the same from here.
+      reject(new Error(`Target did not answer within ${CAPABILITY_TIMEOUT_MS / 1000}s when asked whether it supports ${purpose}.\n` +
+        "It may be busy or on a slow link; try again. If this keeps happening, its Switchboard\n" +
+        "may be too old to answer; update it on the target machine."));
     }, CAPABILITY_TIMEOUT_MS);
     const onMessage = (data, isBinary) => {
       if (isBinary) return;

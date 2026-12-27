@@ -84,8 +84,14 @@ async function run(operation, args, roots) {
     let content;
     try { content = args.regex ? new RegExp(args.content ?? '') : null; } catch { fail('invalid_regex'); }
     const results = [], queue = [resolved]; let visited = 0, readBytes = 0, truncated = false;
+    // Below the starting directory, one entry this user may not read (or that
+    // vanished meanwhile) is skipped and reported as an incomplete result.
+    const skip = e => { if (!['EACCES', 'EPERM', 'ENOENT', 'ELOOP'].includes(e.code)) throw e; truncated = true; };
     walk: while (queue.length) {
-      const dir = await fs.opendir(await checked(queue.shift()));
+      const next = queue.shift();
+      let dir;
+      try { dir = await fs.opendir(await checked(next)); }
+      catch (e) { if (next === resolved) throw e; skip(e); continue; }
       for await (const entry of dir) {
         if (++visited > 10000 || results.length >= limit) { truncated = true; break walk; }
         const file = path.join(dir.path, entry.name);
@@ -93,7 +99,9 @@ async function run(operation, args, roots) {
         if (entry.isDirectory()) { queue.push(file); continue; }
         if (!entry.isFile() || !glob.test(entry.name)) continue;
         if (args.content != null) {
-          const { fd, stat } = await regular(file);
+          let opened;
+          try { opened = await regular(file); } catch (e) { skip(e); continue; }
+          const { fd, stat } = opened;
           try {
             if (stat.size > READ_MAX) { truncated = true; continue; }
             if (readBytes + stat.size > 16 * READ_MAX) { truncated = true; break walk; }

@@ -242,3 +242,29 @@ test("SYSTEMD_EXEC_PID identifies only the directly executed unit process", () =
     stdin: { isTTY: true },
   }), "service");
 });
+
+test("a signed-in daemon uses the relay that issued its credential", (t) => {
+  const home = tempHome(t);
+  const saved = "http://127.0.0.1:9";
+  fs.mkdirSync(path.join(home, ".switchboard"));
+  fs.writeFileSync(path.join(home, ".switchboard/config.json"),
+    JSON.stringify({ server: saved, agentToken: "agent", machineId: "machine" }));
+  const env = { SWITCHBOARD_SERVER: "", WEBTERM_SERVER: "", SWITCHBOARD_TOKEN: "", WEBTERM_TOKEN: "" };
+
+  const up = runCli(home, ["up", "--force"], { env });
+  assert.match(output(up), /TEST_WS_CONNECT ws:\/\/127\.0\.0\.1:9\/ws/);
+  const explicit = runCli(home, ["up", "--force", "--server", "http://127.0.0.1:10"], { env });
+  assert.match(output(explicit), /TEST_WS_CONNECT ws:\/\/127\.0\.0\.1:10\/ws/);
+  // An anonymous daemon does not use that credential, so its relay is not implied.
+  const anonymous = runCli(home, ["up", "--force", "--token", token], { env });
+  assert.doesNotMatch(output(anonymous), /127\.0\.0\.1/);
+
+  if (process.platform !== "linux") return;
+  const bin = path.join(home, "bin"); // stands in for the real systemd
+  fs.mkdirSync(bin);
+  for (const name of ["systemctl", "loginctl"]) fs.writeFileSync(path.join(bin, name), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const install = runCli(home, ["service", "install"], { env: { ...env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(install.status, 0, output(install));
+  const unit = fs.readFileSync(path.join(home, ".config/systemd/user/switchboard.service"), "utf8");
+  assert.match(unit, /SWITCHBOARD_SERVER=http:\/\/127\.0\.0\.1:9"/);
+});

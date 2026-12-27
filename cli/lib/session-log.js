@@ -34,13 +34,18 @@ function alternateApplication(line) {
   return match ? match[1].toLowerCase() : "fullscreen";
 }
 
+// The current line is only ever searched for the name of a full-screen program,
+// so its tail is enough. Kept whole, output with no line break (`cat` of a big
+// one-line file) grew it without limit until the string could grow no further.
+const TRACKED_LINE_CHARS = 4096;
+
 function rememberOutputLine(tracker, text) {
   const clean = text.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "").replace(/\r(?!\n)/g, "\n");
   const parts = clean.split("\n");
-  tracker.line += parts[0];
+  tracker.line = (tracker.line + parts[0]).slice(-TRACKED_LINE_CHARS);
   for (let index = 1; index < parts.length; index++) {
     if (tracker.line.trim()) tracker.lastLine = tracker.line;
-    tracker.line = parts[index];
+    tracker.line = parts[index].slice(-TRACKED_LINE_CHARS);
   }
 }
 
@@ -75,7 +80,8 @@ function scanAlternateScreens(state, chunk, startOffset, now, emit) {
     cursor = match.index + match[0].length;
   }
   const rest = input.slice(cursor);
-  const incomplete = rest.match(/\x1b(?:\[(?:\?(?:\d*)?)?)?$/);
+  // The codes looked for have at most four digits; more is not one of them.
+  const incomplete = rest.match(/\x1b(?:\[(?:\?\d{0,4})?)?$/);
   const safe = incomplete ? rest.slice(0, incomplete.index) : rest;
   if (!state.altScan.active) rememberOutputLine(state.altScan, safe);
   if (incomplete) state.altScan.pending = incomplete[0];

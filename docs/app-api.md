@@ -104,7 +104,8 @@ Limits:
 - Search is recursive; filename glob supports `*` and `?`, matching the basename.
   `content` is a UTF-8 substring, or a JavaScript regex when `regex:true`.
   Defaults: 100 matches; maximum 200, 10,000 visited entries, 1 MiB per searched
-  file, 16 MiB total file bytes. Skipped oversized files mark `truncated`.
+  file, 16 MiB total file bytes. Skipped oversized files, and files or
+  directories the daemon user may not read, mark `truncated`.
 - File operations run in worker threads with a ten-second deadline, including
   regex evaluation; at most eight concurrent fs requests per daemon.
 - Exec uses the existing non-PTY peer exec channel and configured shell, without
