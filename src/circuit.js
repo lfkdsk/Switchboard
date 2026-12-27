@@ -86,6 +86,7 @@ export class Circuit extends DurableObject {
     }
 
     const accessVia = request.headers.get("x-switchboard-access");
+    let admitted = null;
     if (role === "browser" && (machineId || accessVia === "grant")) {
       const daemon = this.liveDaemon();
       if (accessVia === "grant" && daemon && !this.daemonAttachment(daemon).accountSessions) {
@@ -104,6 +105,12 @@ export class Circuit extends DurableObject {
       ).then((access) => ({ access }), (error) => ({ error })));
       if (current.error) return new Response("could not verify machine access; retry shortly\n", { status: 503 });
       if (current.access?.via !== accessVia) return new Response("you don't have access to this machine\n", { status: 403 });
+      // The peer answer and the deadline in the headers are as old as the
+      // Worker's check; a daemon restart or a new share code may have moved them.
+      if (request.headers.get("x-switchboard-peer") === "1" && !current.access.peer) {
+        return new Response("that machine does not accept peer connections\n", { status: 403 });
+      }
+      admitted = current.access;
     }
 
     if (role === "daemon") {
@@ -134,7 +141,7 @@ export class Circuit extends DurableObject {
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [role]);
     const expiresRaw = request.headers.get("x-switchboard-expires");
-    const expiresAt = expiresRaw == null ? null : Number(expiresRaw);
+    const expiresAt = admitted ? admitted.expiresAt : expiresRaw == null ? null : Number(expiresRaw);
     server.serializeAttachment({
       role,
       machineId,

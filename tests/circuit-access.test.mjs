@@ -132,3 +132,28 @@ test("a previous owner's upgrade still in flight cannot land on the next owner's
   assert.equal(fromBrowser(second, 'exec').length, 0);
   assert.equal(tab.status, 403);
 });
+
+test('an upgrade in flight is admitted on the deadline and peer answer current when it lands', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t, { circuitDelayMs: 800 });
+  const first = await relay.daemon('owner');
+  const share = async (expires_at) => {
+    const { share: { code } } = await (await relay.post('/api/share-codes', { machine_id: 'node', expires_at }, 'owner')).json();
+    assert.equal((await relay.post('/api/share-codes/redeem', { code }, 'guest')).status, 200);
+  };
+  await share(null);
+  const guestDialing = relay.browser('guest'); // checked by the Worker with no deadline
+  await delay(150);
+  const deadline = Date.now() + 60000;
+  await share(deadline);
+  await guestDialing;
+  const announced = await until(() => relayEvents(first, 'browser-status').find((e) => e.accountId === 'guest'), 'guest online');
+  assert.equal(announced.expiresAt, deadline);
+
+  const peerDialing = relay.peer('owner'); // checked by the Worker while peer access was on
+  await delay(150);
+  const second = await relay.daemon('owner', { peer: false });
+  const peer = await peerDialing;
+  if (peer.ws) await tryExec(peer);
+  assert.equal(fromBrowser(second, 'exec').length, 0);
+  assert.equal(peer.status, 403);
+});
