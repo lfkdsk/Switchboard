@@ -26,7 +26,9 @@ async function dial(relay, t, query, headers) {
     },
   };
 }
-const dialBrowser = async (relay, t, account) => dial(relay, t, 'role=browser', { cookie: await relay.cookie(account) });
+const dialBrowser = async (relay, t, account) => dial(relay, t, 'role=browser', {
+  cookie: await relay.cookie(account), origin: `http://${(await relay.mf.ready).host}`,
+});
 
 test('revoking a share cuts its open sockets off at once and leaves everyone else connected', { timeout: 30000 }, async (t) => {
   const relay = await startRelay(t);
