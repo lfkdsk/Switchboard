@@ -62,8 +62,8 @@ export default {
     if (p === "/cli/start" && request.method === "POST") {
       const b = await safeJson(request);
       if (!b || !b.state || !b.verifier_hash) return json({ error: "missing state/verifier_hash" }, 400);
-      await cliStart(env, b.state, b.verifier_hash);
-      return json({ ok: true });
+      const ok = await cliStart(env, b.state, b.verifier_hash);
+      return ok ? json({ ok: true }) : json({ error: "state already used" }, 409);
     }
     if (p === "/cli/complete" && request.method === "POST") {
       const s = await getSession(request, env);

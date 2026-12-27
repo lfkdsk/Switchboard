@@ -360,9 +360,12 @@ export async function activeGrantSnapshot(env, machineId, ownerId, now = Date.no
 // ---- CLI-login handshake (PKCE-like) -------------------------------------
 export async function cliStart(env, state, verifierHash) {
   await env.DB.prepare("DELETE FROM cli_logins WHERE created_at < ?").bind(Date.now() - 600000).run();
-  await env.DB.prepare(
-    "INSERT OR REPLACE INTO cli_logins (state, verifier_hash, status, created_at) VALUES (?,?, 'pending', ?)",
+  // The state travels in the browser URL, so knowing it must not be enough to
+  // swap in another verifier and collect the agent token.
+  const inserted = await env.DB.prepare(
+    "INSERT OR IGNORE INTO cli_logins (state, verifier_hash, status, created_at) VALUES (?,?, 'pending', ?)",
   ).bind(state, verifierHash, Date.now()).run();
+  return changed(inserted) === 1;
 }
 // Called by the signed-in browser page; mints the agent token for `state`.
 export async function cliComplete(env, state, account) {
