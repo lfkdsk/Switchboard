@@ -49,6 +49,11 @@ export class Circuit extends DurableObject {
         headers: { "content-type": "application/json" },
       });
     }
+    if (url.pathname === "/__grant" && request.method === "POST") {
+      const expires = request.headers.get("x-switchboard-expires");
+      this.renewGrant(request.headers.get("x-switchboard-account"), expires == null ? null : Number(expires));
+      return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
+    }
     const role = url.searchParams.get("role");
     const machineId = url.searchParams.get("machine") || null;
     const requestedNonce = url.searchParams.get("protocol-nonce");
@@ -282,6 +287,17 @@ export class Circuit extends DurableObject {
       try { ws.close(4003, "machine access revoked"); closed++; } catch {}
     }
     return closed;
+  }
+
+  renewGrant(accountId, expiresAt) {
+    const scoped = this.daemonAttachment(this.liveDaemon()).accountSessions;
+    for (const ws of this.ctx.getWebSockets("browser")) {
+      const a = ws.deserializeAttachment() || {};
+      if (a.accessVia !== "grant" || a.accountId !== accountId || a.blocked) continue;
+      a.expiresAt = expiresAt;
+      ws.serializeAttachment(a);
+      if (scoped) this.notifyDaemonPeer(ws, true); // the daemon keeps its own deadline
+    }
   }
 
   notifyDaemonAccountEnded(accountId, event) {

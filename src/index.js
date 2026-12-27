@@ -132,7 +132,11 @@ export default {
       const b = await safeJson(request);
       if (!b || !b.code) return json({ error: "missing code" }, 400);
       const r = await redeemShareCode(env, b.code, { id: s.id, login: s.login });
-      if (r.ok) return json({ ok: true, grant: r.grant });
+      if (r.ok) {
+        // Sockets carry the deadline they were admitted with; hand them the new one.
+        await notifyCircuit(env, r.grant.machine_id, "__grant", s.id, r.grant.expires_at);
+        return json({ ok: true, grant: r.grant });
+      }
       if (r.reason === "self") return json({ error: "you already own this machine" }, 400);
       return json({ error: "invalid or expired code" }, 404);
     }
@@ -177,19 +181,22 @@ async function safeJson(request) {
   try { return await request.json(); } catch { return null; }
 }
 
-async function disconnectGrantedAccount(env, machineId, accountId) {
-  const stub = env.CIRCUIT.get(env.CIRCUIT.idFromName("m:" + machineId));
+async function notifyCircuit(env, machineId, action, accountId, expiresAt = null) {
+  const headers = { "x-switchboard-account": accountId };
+  if (expiresAt != null) headers["x-switchboard-expires"] = String(expiresAt);
   try {
-    const response = await stub.fetch(new Request("https://switchboard.internal/__revoke", {
-      method: "POST",
-      headers: { "x-switchboard-account": accountId },
-    }));
-    if (response.ok) return Number((await response.json()).closed) || 0;
+    const stub = env.CIRCUIT.get(env.CIRCUIT.idFromName("m:" + machineId));
+    const response = await stub.fetch(new Request("https://switchboard.internal/" + action, { method: "POST", headers }));
+    if (response.ok) return await response.json();
   } catch {
-    // D1 has already revoked the grant, so reconnects still fail closed. A DO
+    // D1 already holds the decision, so reconnects still get it right. A DO
     // delivery failure must not roll the durable decision back.
   }
-  return 0;
+  return null;
+}
+
+async function disconnectGrantedAccount(env, machineId, accountId) {
+  return Number((await notifyCircuit(env, machineId, "__revoke", accountId))?.closed) || 0;
 }
 
 function withBrowserAccess(request, accountId, access, peer = false) {

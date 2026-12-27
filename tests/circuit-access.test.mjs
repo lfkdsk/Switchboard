@@ -59,3 +59,25 @@ test('a daemon that comes back with peer access off drops the peers already conn
   await tryExec(browser);
   assert.equal(fromBrowser(daemon, 'exec').length, 1, 'the browser terminal is unaffected');
 });
+
+test('redeeming a new share code moves the deadline of sockets already open', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t);
+  const daemon = await relay.daemon('owner');
+  const share = async (expires_at) => {
+    const { share: { code } } = await (await relay.post('/api/share-codes', { machine_id: 'node', expires_at }, 'owner')).json();
+    assert.equal((await relay.post('/api/share-codes/redeem', { code }, 'guest')).status, 200);
+  };
+  await share(Date.now() + 1200);
+  const guest = await relay.browser('guest');
+  await share(null);
+  await delay(1300);
+  await tryExec(guest);
+  assert.equal(fromBrowser(daemon, 'exec').length, 1, 'renewed access keeps working');
+  assert.equal(relayEvents(daemon, 'access-expired').length, 0);
+  assert.equal(relayEvents(daemon, 'browser-status').at(-1).expiresAt, null);
+
+  await share(Date.now() + 400);
+  await delay(500);
+  await tryExec(guest);
+  assert.equal(fromBrowser(daemon, 'exec').length, 1, 'shortened access ends on time');
+});
