@@ -59,3 +59,12 @@ test("a session list already in flight does not resurrect a closed tab", () => w
   assert.equal(host.of("open").slice(opens).filter((m) => m.sid === closing).length, 0, "reopened a closed shell");
   assert.equal(host.sessions.has(closing), false);
 }));
+
+test("an idle machine on the 20s heartbeat stays online on the dashboard", () => withHost(
+  { api: signedIn(() => [machine({ last_seen: Date.now() - 15000 })]) }, async (host, open) => {
+    const page = await open("/");
+    await page.waitForSelector(".machine");
+    assert.match(await page.textContent(".machine .meta"), /^online/);
+    await page.click(".m-more");
+    assert.equal(await page.isDisabled(".action-delete"), true);
+  }));
