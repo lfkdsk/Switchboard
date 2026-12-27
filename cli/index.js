@@ -328,9 +328,6 @@ if (args.help) { printHelp(); process.exit(0); }
 if (args.version) { console.log(pkg.version); process.exit(0); }
 if (sub === null) { printCommandRequired(); process.exit(1); }
 
-const SERVER = (args.server || process.env.SWITCHBOARD_SERVER || process.env.WEBTERM_SERVER || DEFAULT_SERVER)
-  .replace(/\/+$/, "");
-
 // ---- account config (~/.switchboard/config.json) -------------------------
 const CONFIG_DIR = path.join(os.homedir(), ".switchboard");
 const CONFIG_FILE = path.join(CONFIG_DIR, "config.json");
@@ -341,6 +338,17 @@ function saveConfig(cfg) {
     fs.writeFileSync(CONFIG_FILE, JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
   } catch (e) { logErr("could not save config: " + e.message); }
 }
+
+// The saved credential is only valid on the relay that issued it, so a run that
+// is going to present it dials that one unless told otherwise.
+function savedServer() {
+  if (sub === "login" || args.token) return null;
+  const c = loadConfig();
+  return c.agentToken ? c.server : null;
+}
+const SERVER = (args.server || process.env.SWITCHBOARD_SERVER || process.env.WEBTERM_SERVER ||
+  savedServer() || DEFAULT_SERVER).replace(/\/+$/, "");
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function openBrowser(url) {
   const cmd = process.platform === "darwin" ? "open" : process.platform === "win32" ? 'start ""' : "xdg-open";
