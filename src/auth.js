@@ -50,7 +50,9 @@ export async function verifySession(token, secret) {
   if (!token) return null;
   const [body, sig] = token.split(".");
   if (!body || !sig) return null;
-  const ok = await crypto.subtle.verify("HMAC", await hmacKey(secret), b64urlBytes(sig), enc.encode(body));
+  let signature;
+  try { signature = b64urlBytes(sig); } catch { return null; }
+  const ok = await crypto.subtle.verify("HMAC", await hmacKey(secret), signature, enc.encode(body));
   if (!ok) return null;
   let p;
   try { p = JSON.parse(dec.decode(b64urlBytes(body))); } catch { return null; }
@@ -62,7 +64,9 @@ function getCookie(request, name) {
   const h = request.headers.get("Cookie") || "";
   for (const part of h.split(/;\s*/)) {
     const i = part.indexOf("=");
-    if (i > -1 && part.slice(0, i) === name) return decodeURIComponent(part.slice(i + 1));
+    if (i > -1 && part.slice(0, i) === name) {
+      try { return decodeURIComponent(part.slice(i + 1)); } catch { return null; }
+    }
   }
   return null;
 }

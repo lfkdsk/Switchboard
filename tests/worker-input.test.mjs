@@ -37,3 +37,12 @@ test('a CLI login expires after ten minutes even if nobody starts another', { ti
   assert.equal((await relay.post('/cli/complete', { state: 'one' }, 'owner')).status, 404);
   assert.equal((await poll(relay, 'two', 'cli')).status, 'unknown');
 });
+
+test('a malformed session cookie reads as signed out', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t);
+  for (const Cookie of ['sb_session=%', 'sb_session=a.!!!']) {
+    const get = (path) => relay.mf.dispatchFetch('https://sb.test' + path, { headers: { Cookie } });
+    assert.deepEqual(await (await get('/auth/me')).json(), { login: null });
+    assert.equal((await get('/api/machines')).status, 401);
+  }
+});
