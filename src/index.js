@@ -19,7 +19,7 @@ import { handleMcp } from "./mcp.js";
 import { handleOAuth } from "./oauth.js";
 import { Circuit } from "./circuit.js";
 import { guardUpgrade } from "./upgrade-guard.js";
-import { handleLogin, handleSession, handleDevSession, handleLogout, getSession, json } from "./auth.js";
+import { handleLogin, handleSession, handleDevSession, handleLogout, getSession, json, readFields } from "./auth.js";
 import {
   cliStart, cliComplete, cliPoll,
   listMachines, listSharedWithMe, listReachableMachines, deleteMachine,
@@ -60,16 +60,16 @@ export default {
 
     // ---- CLI-login handshake ----
     if (p === "/cli/start" && request.method === "POST") {
-      const b = await safeJson(request);
-      if (!b || !b.state || !b.verifier_hash) return json({ error: "missing state/verifier_hash" }, 400);
+      const b = await readFields(request, ["state", "verifier_hash"]);
+      if (b instanceof Response) return b;
       const ok = await cliStart(env, b.state, b.verifier_hash);
       return ok ? json({ ok: true }) : json({ error: "state already used" }, 409);
     }
     if (p === "/cli/complete" && request.method === "POST") {
       const s = await getSession(request, env);
       if (!s) return json({ error: "not signed in" }, 401);
-      const b = await safeJson(request);
-      if (!b || !b.state) return json({ error: "missing state" }, 400);
+      const b = await readFields(request, ["state"]);
+      if (b instanceof Response) return b;
       const ok = await cliComplete(env, b.state, { id: s.id, login: s.login });
       return ok ? json({ ok: true }) : json({ error: "unknown state" }, 404);
     }
@@ -89,8 +89,8 @@ export default {
     if (p === "/api/machines/delete" && request.method === "POST") {
       const s = await getSession(request, env);
       if (!s) return json({ error: "not signed in" }, 401);
-      const b = await safeJson(request);
-      if (!b || !b.machine_id) return json({ error: "missing machine_id" }, 400);
+      const b = await readFields(request, ["machine_id"]);
+      if (b instanceof Response) return b;
       const grants = await listGrants(env, b.machine_id, s.id);
       const r = await deleteMachine(env, b.machine_id, s.id);
       if (r.ok) {
@@ -119,8 +119,8 @@ export default {
     if (p === "/api/share-codes" && request.method === "POST") {
       const s = await getSession(request, env);
       if (!s) return json({ error: "not signed in" }, 401);
-      const b = await safeJson(request);
-      if (!b || !b.machine_id) return json({ error: "missing machine_id" }, 400);
+      const b = await readFields(request, ["machine_id"]);
+      if (b instanceof Response) return b;
       const r = await createShareCode(env, b.machine_id, s.id, b.expires_at ?? null);
       if (r.ok) return json({ ok: true, share: r.share }, 200, { "cache-control": "no-store" });
       if (r.reason === "bad-expiry") return json({ error: "expires_at must be a future timestamp" }, 400);
@@ -129,8 +129,8 @@ export default {
     if (p === "/api/share-codes/redeem" && request.method === "POST") {
       const s = await getSession(request, env);
       if (!s) return json({ error: "not signed in" }, 401);
-      const b = await safeJson(request);
-      if (!b || !b.code) return json({ error: "missing code" }, 400);
+      const b = await readFields(request, ["code"]);
+      if (b instanceof Response) return b;
       const r = await redeemShareCode(env, b.code, { id: s.id, login: s.login });
       if (r.ok) {
         // Sockets carry the deadline they were admitted with; hand them the new one.
@@ -143,11 +143,9 @@ export default {
     if (p === "/api/machines/revoke" && request.method === "POST") {
       const s = await getSession(request, env);
       if (!s) return json({ error: "not signed in" }, 401);
-      const b = await safeJson(request);
-      if (!b || !b.machine_id || !b.grantee_id) {
-        return json({ error: "missing machine_id/grantee_id" }, 400);
-      }
-      const granteeId = String(b.grantee_id);
+      const b = await readFields(request, ["machine_id", "grantee_id"]);
+      if (b instanceof Response) return b;
+      const granteeId = b.grantee_id;
       const r = await revokeGrant(env, b.machine_id, granteeId, s.id);
       if (!r.ok) return json({ error: "not found" }, 404);
       // The database is authoritative for every future connection. Also close
@@ -176,10 +174,6 @@ export default {
     return new Response("not found\n", { status: 404 });
   },
 };
-
-async function safeJson(request) {
-  try { return await request.json(); } catch { return null; }
-}
 
 async function notifyCircuit(env, machineId, action, accountId, expiresAt = null) {
   const headers = { "x-switchboard-account": accountId };

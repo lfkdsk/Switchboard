@@ -109,10 +109,33 @@ export function handleLogin(url) {
   return new Response(null, { status: 302, headers: { Location: auth.toString() } });
 }
 
+// Dashboard and login bodies are a few short fields. Returns the object, or a
+// ready 400/413 response; `fields` must all be non-empty strings.
+const MAX_JSON_BODY = 64 * 1024;
+export async function readFields(request, fields) {
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder();
+  let size = 0, text = "";
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_JSON_BODY) {
+      await reader.cancel();
+      return json({ error: "request body is too large" }, 413);
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  let body;
+  try { body = JSON.parse(text + decoder.decode()); } catch { return json({ error: "bad json" }, 400); }
+  const missing = fields.filter((field) => typeof body?.[field] !== "string" || !body[field]);
+  return missing.length ? json({ error: "missing " + missing.join("/") }, 400) : body;
+}
+
 // POST /auth/session { github_token } → verify + set cookie.
 export async function handleSession(request, env) {
-  let body;
-  try { body = await request.json(); } catch { return json({ error: "bad json" }, 400); }
+  const body = await readFields(request, ["github_token"]);
+  if (body instanceof Response) return body;
   const gh = await githubUser(body.github_token);
   if (!gh) return json({ error: "invalid github token" }, 401);
   const token = await signSession(

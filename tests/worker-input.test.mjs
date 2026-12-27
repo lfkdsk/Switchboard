@@ -46,3 +46,17 @@ test('a malformed session cookie reads as signed out', { timeout: 30000 }, async
     assert.equal((await get('/api/machines')).status, 401);
   }
 });
+
+test('dashboard JSON endpoints bound the body and reject wrong types', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t);
+  const big = JSON.stringify({ state: 'big', verifier_hash: 'x', pad: 'x'.repeat(70000) });
+  assert.equal((await relay.post('/cli/start', big)).status, 413);
+  assert.equal((await relay.post('/auth/session', big)).status, 413);
+  assert.equal((await relay.db.prepare('SELECT count(*) AS n FROM cli_logins').first()).n, 0);
+  for (const [path, body, account] of [
+    ['/auth/session', null], ['/cli/start', { state: {}, verifier_hash: 'x' }], ['/cli/complete', { state: {} }, 'owner'],
+    ['/api/machines/delete', { machine_id: {} }, 'owner'], ['/api/share-codes', { machine_id: [] }, 'owner'],
+    ['/api/share-codes/redeem', { code: { toString: 1, valueOf: 1 } }, 'owner'],
+    ['/api/machines/revoke', { machine_id: 'node', grantee_id: { toString: 1, valueOf: 1 } }, 'owner'],
+  ]) assert.equal((await relay.post(path, body, account)).status, 400, path);
+});
