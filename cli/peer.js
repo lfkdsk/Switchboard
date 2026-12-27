@@ -388,6 +388,10 @@ async function cmdCopy(ctx, opts) {
     : uploadFile(ctx, node, spec);
 }
 
+// The relay keeps our own socket open when the target drops off, so this event
+// is the only sign that the rest of the file is not coming.
+const wentOffline = (m) => m.type === "_relay" && m.event === "daemon-offline";
+
 async function downloadFile(ctx, node, spec) {
   if (/[\\/]$/.test(spec.localPath)) {
     throw new Error(`local destination is a directory; choose a file path: ${spec.localPath}`);
@@ -441,6 +445,7 @@ async function downloadFile(ctx, node, spec) {
       if (isBinary) return;
       let m;
       try { m = JSON.parse(data.toString("utf8")); } catch { return; }
+      if (wentOffline(m)) return done(new Error("target went offline before the download finished"));
       if (m.id !== id) return;
       try {
         if (m.type === "dl-meta") {
@@ -548,6 +553,7 @@ async function uploadFile(ctx, node, spec) {
       if (isBinary) return;
       let m;
       try { m = JSON.parse(data.toString("utf8")); } catch { return; }
+      if (wentOffline(m)) return done(new Error("target went offline before the upload finished"));
       if (m.id !== id) return;
       if (m.type === "exec-ready") void stream();
       else if (m.type === "exec-stdin-ready") {
