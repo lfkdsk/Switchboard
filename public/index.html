@@ -1413,7 +1413,9 @@
     window.addEventListener("dragover", (e) => { if (ws) e.preventDefault(); });
     window.addEventListener("dragleave", (e) => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; dropEl.classList.remove("show"); } });
     window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; dropEl.classList.remove("show"); if (!ws) return; for (const f of e.dataTransfer.files) uploadFile(f); });
-    window.addEventListener("resize", () => { const sh = shells.get(activeSid); if (sh) fitShell(activeSid, sh); });
+    const fitActive = () => { const sh = shells.get(activeSid); if (sh) fitShell(activeSid, sh); };
+    window.addEventListener("resize", fitActive);
+    new ResizeObserver(fitActive).observe($("termHost")); // the header wraps, the notice appears
     window.addEventListener("pagehide", () => {
       // Legacy daemons use client-gone to reap PTYs. Holder-aware daemons own
       // their disconnected-session lease, so notifying them would defeat reload recovery.

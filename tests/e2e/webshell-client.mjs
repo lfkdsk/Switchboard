@@ -188,3 +188,15 @@ test("leaving through the brand link closes the terminal connection", () => with
     assert.equal(await page.isVisible("#stats"), false, "host stats leaked onto the dashboard");
     await until(() => host.sockets.length === 0, "socket close");
   }));
+
+test("the terminal is re-fitted when the header grows", () => withHost({}, async (host, open) => {
+  const page = await open("/" + TOKEN, { viewport: { width: 390, height: 700 } }); await connected(page);
+  await until(() => host.sessions.size === 1, "shell"); await delay(200);
+  host.send({ type: "stats", host: "a-fairly-long-hostname", platform: "linux", cpu: 0.5, memUsed: 8e9, memTotal: 16e9, ip: "192.168.100.100" });
+  await delay(400);
+  const { bottom, limit } = await page.evaluate(() => ({
+    bottom: document.querySelector(".shell-host:not([hidden]) .xterm-screen").getBoundingClientRect().bottom,
+    limit: document.querySelector("#termHost").getBoundingClientRect().bottom,
+  }));
+  assert.ok(bottom <= limit + 1, `terminal bottom ${bottom} is below the visible area ${limit}`);
+}));
