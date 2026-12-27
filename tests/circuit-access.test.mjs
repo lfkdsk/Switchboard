@@ -22,3 +22,15 @@ for (const legacy of [false, true]) {
     assert.equal(second.messages.filter((m) => m.type === 'exec' || m.message?.type === 'exec').length, 0);
   });
 }
+
+test('deleting a machine cuts off grantees whose sockets are still open', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t);
+  const daemon = await relay.daemon('owner');
+  await relay.grant('node', 'guest');
+  const guest = await relay.browser('guest');
+  // A sleeping laptop: the row looks offline while both sockets survive.
+  await relay.run('UPDATE machines SET last_seen=0');
+  assert.equal((await relay.post('/api/machines/delete', { machine_id: 'node' }, 'owner')).status, 200);
+  await tryExec(guest);
+  assert.equal(fromBrowser(daemon, 'exec').length, 0);
+});

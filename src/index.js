@@ -91,8 +91,14 @@ export default {
       if (!s) return json({ error: "not signed in" }, 401);
       const b = await safeJson(request);
       if (!b || !b.machine_id) return json({ error: "missing machine_id" }, 400);
+      const grants = await listGrants(env, b.machine_id, s.id);
       const r = await deleteMachine(env, b.machine_id, s.id);
-      if (r.ok) return json({ ok: true });
+      if (r.ok) {
+        // "Offline" is judged by heartbeat age, so a host that was only asleep
+        // can still hold a live circuit with grantees attached to it.
+        for (const grant of grants || []) await disconnectGrantedAccount(env, b.machine_id, grant.grantee_id);
+        return json({ ok: true });
+      }
       return r.reason === "online"
         ? json({ error: "machine is online" }, 409)
         : json({ error: "not found" }, 404);
