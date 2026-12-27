@@ -1464,11 +1464,18 @@ function scheduleSessionCleanup(sid) {
   if (!s) return;
   if (s.graceTimer) clearTimeout(s.graceTimer);
   if (SESSION_GRACE_MS === 0) { s.graceTimer = null; return; }
-  s.graceTimer = setTimeout(() => {
-    log(`[session ${sid}] no reconnect within grace window, closing`);
-    killSession(sid);
-  }, SESSION_GRACE_MS);
-  s.graceTimer.unref?.();
+  // Node fires a timer longer than ~24.8 days at once, which would close the
+  // shell the moment its last window left. Wait in bounded steps instead.
+  const deadline = Date.now() + SESSION_GRACE_MS;
+  const arm = () => {
+    s.graceTimer = setTimeout(() => {
+      if (Date.now() < deadline) return arm();
+      log(`[session ${sid}] no reconnect within grace window, closing`);
+      killSession(sid);
+    }, Math.min(deadline - Date.now(), MAX_TIMER_DELAY_MS));
+    s.graceTimer.unref?.();
+  };
+  arm();
 }
 function cancelSessionCleanup(sid) {
   const s = sessions.get(sid);

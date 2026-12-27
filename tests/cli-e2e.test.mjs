@@ -257,3 +257,17 @@ test("cp accepts any file name the filesystem accepts", async (t) => {
   const down = await f.cp(`test:${name}`, path.join(f.base, name)).done;
   assert.equal(down.code, 0, down.stderr);
 });
+
+test("a session grace longer than 24 days does not close shells at once", async (t) => {
+  const f = await cliRelay(t, { env: { SWITCHBOARD_SESSION_GRACE: "30d" } });
+  const ws = await f.raw();
+  ws.send(JSON.stringify({ type: "open", sid: "grace-shell", cols: 80, rows: 24 }));
+  const shell = Number((await until(() => /shell started \(pid (\d+)/.exec(f.log()), "shell"))[1]);
+  ws.terminate(); // the last window leaves: the daemon starts its countdown
+  await delay(500);
+  assert.ok(alive(shell), "the shell was closed as soon as its window left");
+  f.daemon.kill("SIGTERM"); // the daemon leaves: the shell's holder starts its own
+  await f.daemon.exited;
+  await delay(500);
+  assert.ok(alive(shell), "the shell was closed as soon as the daemon stopped");
+});
