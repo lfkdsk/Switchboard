@@ -129,3 +129,18 @@ test("a command that ignores SIGTERM does not outlive a caller that went away", 
   try { await until(() => !alive(pid), "remote command to stop", 9000); }
   finally { try { process.kill(-pid, "SIGKILL"); } catch {} }
 });
+
+test("Ctrl-C while still connecting does not run the command afterwards", async (t) => {
+  const f = await cliRelay(t);
+  let release, waiting = false;
+  f.state.acceptClient = () => { waiting = true; return new Promise((r) => { release = r; }); };
+  const child = f.exec(["touch ran"]);
+  await until(() => waiting, "handshake");
+  await delay(100);
+  child.kill("SIGINT");
+  await delay(100);
+  release();
+  const r = await child.done;
+  assert.equal(fs.existsSync(path.join(f.home, "ran")), false, "the cancelled command ran anyway");
+  assert.equal(r.code, 130);
+});

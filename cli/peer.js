@@ -308,6 +308,7 @@ async function cmdExec(ctx, opts) {
   const ws = peerSocket(ctx, node.machine_id);
   const id = crypto.randomUUID();
   let finished = false;
+  let started = false; // the command has been handed to the target
   let timingOut = false;
 
   const send = (obj) => { if (ws.readyState === WS_OPEN) ws.send(JSON.stringify(obj)); };
@@ -344,6 +345,8 @@ async function cmdExec(ctx, opts) {
     // leave `switchboard exec box -- ls` waiting on a human who has nothing to type.
     const piped = !process.stdin.isTTY && !opts.detach;
     const start = () => {
+      if (finished || timingOut) return;
+      started = true;
       send({
         type: "exec", id, cmd: opts.command, cwd: opts.cwd || null, stdin: piped,
         login: !!opts.login, shell: opts.shell || null, detach: !!opts.detach,
@@ -401,6 +404,8 @@ async function cmdExec(ctx, opts) {
   let interrupts = 0;
   process.on("SIGINT", () => {
     if (++interrupts >= 2) process.exit(130);
+    // Nothing is running over there yet, so there is nothing to pass this on to.
+    if (!started) return finish(130);
     send({ type: "exec-kill", id, signal: "SIGINT" });
   });
   ws.on("error", () => { if (!finished && !timingOut) finish(255); });
