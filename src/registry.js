@@ -243,31 +243,33 @@ export async function redeemShareCode(env, code, account) {
   if (!owner) return { ok: false, reason: "invalid" };
   if (owner.account_id === account.id) return { ok: false, reason: "self" };
 
-  // Claim first with a conditional write. A concurrent redeemer then changes
-  // zero rows and cannot receive a grant.
-  const claim = await env.DB.prepare(
-    `UPDATE machine_share_codes
-        SET redeemed_at=?, redeemed_by_id=?, redeemed_by_login=?
-      WHERE code_hash=? AND redeemed_at IS NULL AND expires_at>?
-        AND (access_expires_at IS NULL OR access_expires_at>?)`,
-  ).bind(now, account.id, account.login, codeHash, now, now).run();
-  if (changed(claim) !== 1) return { ok: false, reason: "invalid" };
-
-  await env.DB.prepare(
-    `INSERT INTO machine_grants
-       (machine_id, grantee_id, grantee_login, granted_by_id, granted_by_login, created_at, expires_at, revoked_at)
-     VALUES (?,?,?,?,?,?,?,NULL)
-     ON CONFLICT (machine_id, grantee_id) DO UPDATE SET
-       grantee_login=excluded.grantee_login,
-       granted_by_id=excluded.granted_by_id,
-       granted_by_login=excluded.granted_by_login,
-       created_at=excluded.created_at,
-       expires_at=excluded.expires_at,
-       revoked_at=NULL`,
-  ).bind(
-    share.machine_id, account.id, account.login, owner.account_id, owner.account_login,
-    now, share.access_expires_at ?? null,
-  ).run();
+  // Claim and grant in one transaction. A concurrent redeemer changes zero
+  // rows and receives nothing; a machine deleted in between takes the grant
+  // with it instead of leaving one for the id's next registration to revive.
+  const [claim, granted] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE machine_share_codes
+          SET redeemed_at=?, redeemed_by_id=?, redeemed_by_login=?
+        WHERE code_hash=? AND redeemed_at IS NULL AND expires_at>?
+          AND (access_expires_at IS NULL OR access_expires_at>?)`,
+    ).bind(now, account.id, account.login, codeHash, now, now),
+    env.DB.prepare(
+      `INSERT INTO machine_grants
+         (machine_id, grantee_id, grantee_login, granted_by_id, granted_by_login, created_at, expires_at, revoked_at)
+       SELECT c.machine_id, c.redeemed_by_id, c.redeemed_by_login, m.account_id, m.account_login,
+              c.redeemed_at, c.access_expires_at, NULL
+         FROM machine_share_codes c JOIN machines m ON m.machine_id=c.machine_id
+        WHERE c.code_hash=? AND c.redeemed_at=? AND c.redeemed_by_id=? AND m.account_id=?
+       ON CONFLICT (machine_id, grantee_id) DO UPDATE SET
+         grantee_login=excluded.grantee_login,
+         granted_by_id=excluded.granted_by_id,
+         granted_by_login=excluded.granted_by_login,
+         created_at=excluded.created_at,
+         expires_at=excluded.expires_at,
+         revoked_at=NULL`,
+    ).bind(codeHash, now, account.id, owner.account_id),
+  ]);
+  if (changed(claim) !== 1 || changed(granted) !== 1) return { ok: false, reason: "invalid" };
 
   return {
     ok: true,

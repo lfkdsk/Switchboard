@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startRelay, until, delay, fromBrowser, relayEvents } from './fixtures/relay.mjs';
+import { deleteMachine, redeemShareCode } from '../src/registry.js';
 
 // An exec that reaches the daemon runs, so delivery is what these tests check.
 async function tryExec(socket) {
@@ -80,4 +81,40 @@ test('redeeming a new share code moves the deadline of sockets already open', { 
   await delay(500);
   await tryExec(guest);
   assert.equal(fromBrowser(daemon, 'exec').length, 1, 'shortened access ends on time');
+});
+
+test('a share code redeemed while its machine is being deleted leaves no grant behind', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t);
+  (await relay.daemon('owner')).ws.close();
+  await until(async () => (await relay.db.prepare('SELECT online FROM machines').first()).online === 0, 'offline');
+  const { share: { code } } = await (await relay.post('/api/share-codes', { machine_id: 'node' }, 'owner')).json();
+  // The owner's delete lands at the first moment after the code is claimed.
+  let deleted = null;
+  const afterClaim = async (result) => {
+    deleted ??= await deleteMachine({ DB: relay.db }, 'node', 'owner');
+    return result;
+  };
+  const DB = {
+    prepare: (sql) => {
+      const statement = relay.db.prepare(sql);
+      if (!sql.includes('UPDATE machine_share_codes')) return statement;
+      return { bind: (...args) => {
+        const claim = statement.bind(...args);
+        return { claim, run: async () => afterClaim(await claim.run()) };
+      } };
+    },
+    batch: async (statements) => {
+      const results = await relay.db.batch(statements.map((s) => s.claim || s));
+      return statements.some((s) => s.claim) ? afterClaim(results) : results;
+    },
+  };
+  await redeemShareCode({ DB }, code, { id: 'guest', login: 'guest' });
+  assert.deepEqual(deleted, { ok: true });
+  assert.equal((await relay.db.prepare('SELECT count(*) AS n FROM machine_grants').first()).n, 0);
+  // The host keeps its machine id, so the id comes back, possibly under another account.
+  const next = await relay.daemon('bob');
+  const guest = await relay.browser('guest');
+  if (guest.ws) await tryExec(guest);
+  assert.equal(fromBrowser(next, 'exec').length, 0);
+  assert.equal(guest.status, 403);
 });

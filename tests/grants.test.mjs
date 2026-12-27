@@ -145,10 +145,15 @@ class Statement {
       return { meta: { changes: 0 } };
     }
     if (this.sql.startsWith("INSERT INTO machine_grants")) {
-      const [machine_id, grantee_id, grantee_login, granted_by_id, granted_by_login, created_at, expires_at] = this.args;
-      this.db.grants.set(`${machine_id}:${grantee_id}`, {
-        machine_id, grantee_id, grantee_login, granted_by_id, granted_by_login,
-        created_at, expires_at, revoked_at: null,
+      const [codeHash, redeemedAt, redeemedById, ownerId] = this.args;
+      const share = this.db.shareCodes.get(codeHash);
+      const machine = share && this.db.machines.get(share.machine_id);
+      if (!share || share.redeemed_at !== redeemedAt || share.redeemed_by_id !== redeemedById ||
+          machine?.account_id !== ownerId) return { meta: { changes: 0 } };
+      this.db.grants.set(`${share.machine_id}:${share.redeemed_by_id}`, {
+        machine_id: share.machine_id, grantee_id: share.redeemed_by_id, grantee_login: share.redeemed_by_login,
+        granted_by_id: machine.account_id, granted_by_login: machine.account_login,
+        created_at: share.redeemed_at, expires_at: share.access_expires_at, revoked_at: null,
       });
       return { meta: { changes: 1 } };
     }
