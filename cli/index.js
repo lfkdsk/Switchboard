@@ -2253,6 +2253,8 @@ function startExec(msg, principal = null) {
       try {
         const existing = fs.statSync(destination);
         if (existing.isDirectory()) throw new Error(`target is a directory: ${destination}`);
+        // Renaming over a device or a pipe would replace it (think /dev/null as root).
+        if (!existing.isFile()) throw new Error(`target is not a regular file: ${destination}`);
         mode = existing.mode & 0o777;
       } catch (e) {
         if (e.code !== "ENOENT") throw e;

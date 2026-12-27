@@ -63,3 +63,14 @@ test("cp over an existing file keeps that file's permissions", async (t) => {
   assert.equal((await f.cp("test:remote", local).done).code, 0);
   assert.equal((fs.statSync(local).mode & 0o777).toString(8), "755");
 });
+
+test("cp upload refuses to replace something that is not a regular file", async (t) => {
+  const f = await cliRelay(t);
+  const source = path.join(f.base, "src"), fifo = path.join(f.home, "pipe");
+  fs.writeFileSync(source, "new");
+  assert.equal(spawnSync("mkfifo", [fifo]).status, 0);
+  const r = await f.cp(source, "test:pipe").done;
+  assert.ok(fs.lstatSync(fifo).isFIFO(), "the pipe was replaced by a regular file");
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /not a regular file/);
+});
