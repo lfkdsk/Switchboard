@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { activeGrantSnapshot, setMachineOffline, updateMachineStats } from "./registry.js";
+import { activeGrantSnapshot, machineAccess, setMachineOffline, updateMachineStats } from "./registry.js";
 import { browserMessage, daemonRoute, resetReplayRoutes } from "./replay-routing.js";
 import {
   ACCOUNT_SESSIONS_FEATURE,
@@ -89,6 +89,14 @@ export class Circuit extends DurableObject {
           { status: 426 },
         );
       }
+      // The Worker checked this grant before the request got here. Read it
+      // again under the same block as the daemon snapshot, so a revoke in
+      // between is either seen now or delivered to the accepted socket.
+      const current = await this.ctx.blockConcurrencyWhile(() => machineAccess(
+        this.env, machineId, request.headers.get("x-switchboard-account"),
+      ).then((access) => ({ access }), (error) => ({ error })));
+      if (current.error) return new Response("could not verify machine access; retry shortly\n", { status: 503 });
+      if (!current.access) return new Response("you don't have access to this machine\n", { status: 403 });
     }
 
     if (role === "daemon") {

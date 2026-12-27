@@ -34,3 +34,16 @@ test('deleting a machine cuts off grantees whose sockets are still open', { time
   await tryExec(guest);
   assert.equal(fromBrowser(daemon, 'exec').length, 0);
 });
+
+test('a revoke that lands while an upgrade is in flight still wins', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t, { circuitDelayMs: 500 });
+  const daemon = await relay.daemon('owner');
+  await relay.grant('node', 'guest');
+  const dialing = relay.browser('guest');
+  await delay(200);
+  assert.equal((await relay.post('/api/machines/revoke', { machine_id: 'node', grantee_id: 'guest' }, 'owner')).status, 200);
+  const guest = await dialing;
+  if (guest.ws) await tryExec(guest);
+  assert.equal(fromBrowser(daemon, 'exec').length, 0);
+  assert.equal(guest.status, 403);
+});
