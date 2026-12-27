@@ -1833,9 +1833,22 @@ function handleSessionInput(principal, data) {
   }
 }
 
+// A frame is whatever the other end chose to send. One with a field of the
+// wrong type must be dropped, not thrown out of the socket handler: that would
+// end the daemon and every shell and command it is serving.
 function handleBrowserControl(principal, msg) {
+  try { dispatchBrowserControl(principal, msg); }
+  catch (e) { logErr(`[relay] dropped a malformed frame: ${e.message}`); }
+}
+
+function dispatchBrowserControl(principal, msg) {
   if (!rememberPrincipalAccessExpiry(principal)) return;
   if (!msg || typeof msg !== "object" || Array.isArray(msg)) return;
+  // Every client names these with strings, and they are used as map keys, in
+  // paths and in replies long after this call has returned.
+  for (const key of ["id", "sid", "job"]) {
+    if (msg[key] != null && typeof msg[key] !== "string") return;
+  }
   const initialRequest = new Set([
     "fs", "tcp-open",
     "capabilities", "exec", "dl-open", "job-list", "job-read", "job-get",
@@ -1998,6 +2011,7 @@ function connect() {
     }
     let msg;
     try { msg = JSON.parse(text); } catch { return; }
+    if (!msg || typeof msg !== "object") return;
     if (msg.type === "_relay") {
       handleRelayControl(msg);
       return;
@@ -2121,7 +2135,7 @@ function startUpload(id, sid, name, principal) {
   }
   getShellCwd(found.storageId, (dir) => {
     if (scopedSessions() && !ownsRequest(principal, id)) return;
-    const safe = path.basename(String(name || "")).trim() || "upload";
+    const safe = path.basename(typeof name === "string" ? name : "").trim() || "upload";
     let opened;
     try {
       opened = openUniqueFile(dir, safe);
@@ -2160,7 +2174,7 @@ function endUpload(id) {
 
 // Stream a host file to the browser as base64 chunks, with backpressure.
 function startDownload(id, rawPath, relativeToHome = false, principal = null) {
-  if (!rawPath) {
+  if (!rawPath || typeof rawPath !== "string") {
     sendRequestCtl({ type: "dl-error", id, message: "no path given" }, principal);
     return;
   }

@@ -271,3 +271,30 @@ test("a session grace longer than 24 days does not close shells at once", async 
   await delay(500);
   assert.ok(alive(shell), "the shell was closed as soon as the daemon stopped");
 });
+
+test("a malformed frame from a client does not take the daemon down", async (t) => {
+  const f = await cliRelay(t);
+  const ws = await f.raw();
+  const seen = [];
+  ws.on("message", (d, binary) => { if (!binary) seen.push(JSON.parse(d.toString())); });
+  ws.send(JSON.stringify({ type: "open", sid: "frames-shell", cols: 80, rows: 24 }));
+  await until(() => f.log().includes("shell started"), "shell");
+  ws.send(JSON.stringify({ type: "ul-open", id: "up-1", sid: "frames-shell", name: "notes.txt" }));
+  await until(() => seen.some((m) => m.type === "ul-ready"), "ul-ready");
+  const bad = { toString: 0 }; // survives JSON, cannot be turned into a string
+  for (const frame of [
+    { type: "exec", id: 12345678, cmd: "true" },
+    { type: "exec", id: "ex-000001", cmd: "true", cwd: bad },
+    { type: "capabilities", id: bad },
+    { type: "dl-open", id: "dl-000001", path: 5 },
+    { type: "ul-chunk", id: "up-1", data: 5 },
+    { type: "open", sid: bad },
+    { type: "job-get", id: "job-0001", job: bad },
+  ]) {
+    ws.send(JSON.stringify(frame));
+    await delay(100);
+    assert.equal(f.daemon.exitCode, null, `the daemon died on ${JSON.stringify(frame)}\n${f.log().slice(-600)}`);
+  }
+  const r = await f.exec(["echo still here"]).done;
+  assert.equal(r.stdout.toString(), "still here\n");
+});
