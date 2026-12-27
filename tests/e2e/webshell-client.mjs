@@ -1,0 +1,44 @@
+// Browser regression tests for public/index.html against a scripted host.
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { connected, delay, launchBrowser, openPage, screen, startHost, tabs, until } from "./lib/fake-host.mjs";
+
+const TOKEN = "?token=webshell-client-e2e-token-000";
+let browser;
+before(async () => { browser = await launchBrowser(); });
+after(async () => { await browser?.close(); });
+
+async function withHost(options, run) {
+  const host = await startHost(options);
+  let page;
+  try {
+    page = (url = "/" + TOKEN, settings) => openPage(browser, host.origin + url, settings);
+    await run(host, page);
+  } finally { await host.close(); }
+}
+const signedIn = (machines) => ({
+  "/auth/me": () => ({ id: "1", login: "me" }),
+  "/api/machines": () => ({ machines: machines() }),
+  "/api/machines/shared": () => ({ machines: [] }),
+  "/api/apps": () => ({ apps: [] }),
+  "/api/apps/audit": () => ({ operations: [] }),
+});
+const machine = (over = {}) => ({ machine_id: "m1", name: "box", online: true, last_seen: Date.now(), created_at: 1, peer: true, ...over });
+
+test("a session list already in flight does not drop a just-opened tab", () => withHost({}, async (host, open) => {
+  const page = await open(); await connected(page);
+  await until(() => host.sessions.size === 1, "first shell");
+  await until(async () => (await tabs(page)) === 1, "one tab");
+  await delay(100);
+  const stale = host.list(), [first] = host.sessions.keys();
+  host.autoList = false;
+  host.onMessage = (m) => m.type === "open"; // the open is still on its way
+  await page.click("#newTab");
+  await until(() => host.of("open").some((m) => m.sid !== first), "second open");
+  host.send(stale);
+  await delay(200);
+  await page.keyboard.type("x");
+  await until(() => host.input.length, "input");
+  assert.notEqual(host.input[0].sid, first, "keystrokes went to the other shell");
+  assert.equal(await tabs(page), 2);
+}));

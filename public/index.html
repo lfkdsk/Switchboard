@@ -940,6 +940,7 @@
         term, fit, host, tab, label: lbl, opened: false,
         cols: 0, rows: 0, offset: null,
         rendered: false, replay: null, readOnly: false,
+        unlisted: false, // opened here, not in a session list from the daemon yet
       };
       shells.set(sid, sh);
       return sh;
@@ -989,7 +990,7 @@
       attachShell(sid, sh);
       sh.term.focus();
     }
-    function newShell() { const sid = crypto.randomUUID(); ensureShell(sid); activate(sid); }
+    function newShell() { const sid = crypto.randomUUID(); ensureShell(sid).unlisted = true; activate(sid); }
     function closeShell(sid) {
       sendJson({ type: "close", sid });
       removeShell(sid);
@@ -1149,6 +1150,7 @@
         ids.add(e.sid);
         const sh = ensureShell(e.sid);
         const cwdLabel = e.cwd ? e.cwd.split("/").filter(Boolean).pop() || "/" : "shell";
+        sh.unlisted = false;
         sh.readOnly = e.mine === false;
         sh.label.textContent = e.mine === false ? `visitor · ${cwdLabel}` : cwdLabel;
         sh.tab.title = e.mine === false
@@ -1156,7 +1158,8 @@
           : e.cwd || "";
         attachShell(e.sid, sh);
       }
-      for (const sid of [...shells.keys()]) if (!ids.has(sid)) removeShell(sid);
+      // A list generated before our `open` arrived cannot know that shell.
+      for (const [sid, sh] of [...shells]) if (!ids.has(sid) && !sh.unlisted) removeShell(sid);
       if (!activeSid && shells.size) activate(shells.keys().next().value);
       if (!bootstrapped) { bootstrapped = true; if (!shells.size) newShell(); }
     }
@@ -1285,7 +1288,7 @@
         case "session-replay": beginReplay(m); break;
         case "pong": if (m.t === lastPingT) $("rttVal").textContent = (Date.now() - m.t) + "ms"; break;
         case "stats": updateStats(m); break;
-        case "exit": { const sh = shells.get(m.sid); if (sh) sh.term.write(`\r\n\x1b[33m[exited ${m.code}]\x1b[0m\r\n`); break; }
+        case "exit": { const sh = shells.get(m.sid); if (sh) { sh.unlisted = false; sh.term.write(`\r\n\x1b[33m[exited ${m.code}]\x1b[0m\r\n`); } break; }
         case "_relay":
           if (m.event === "access-context") {
             accessVia = m.accessVia;
