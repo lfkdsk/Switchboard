@@ -97,3 +97,22 @@ test("a transfer cut off by a disconnect is reported", () => withHost({
   const toasts = (await page.evaluate(() => __toasts)).join("|");
   assert.match(toasts, /Upload failed/); assert.match(toasts, /Download failed/);
 }));
+
+test("an output flood in a background tab recovers through a snapshot", () => withHost({}, async (host, open) => {
+  const page = await open(); await connected(page);
+  await until(() => host.sessions.size === 1, "shell"); await delay(200);
+  // Browsers run a hidden tab's timers at 1 Hz, and xterm parses on timers.
+  await page.evaluate(() => {
+    const real = globalThis.setTimeout; globalThis.__hidden = true;
+    globalThis.setTimeout = (fn, ms, ...args) => real(fn, globalThis.__hidden ? Math.max(1000, ms || 0) : ms, ...args);
+  });
+  const [sid] = host.sessions.keys(), opens = host.of("open").length;
+  const chunk = Buffer.alloc(1 << 20, "0123456789abcde\n");
+  for (let i = 0; i < 70; i++) host.output(sid, chunk);
+  await delay(2500);
+  assert.deepEqual(page.errors, [], "xterm discarded output");
+  await page.evaluate(() => { globalThis.__hidden = false; });
+  await until(() => host.of("open").slice(opens).some((m) => m.snapshot), "a snapshot request", 20000);
+  host.output(sid, "AFTER");
+  await until(async () => (await screen(page)) === "AFTER", "output after the resync");
+}));

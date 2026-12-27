@@ -941,6 +941,7 @@
         term, fit, host, tab, label: lbl, opened: false,
         cols: 0, rows: 0, offset: null,
         rendered: false, replay: null, readOnly: false,
+        queued: 0, overflow: false,
         unlisted: false, // opened here, not in a session list from the daemon yet
       };
       shells.set(sid, sh);
@@ -980,7 +981,7 @@
         ...(Number.isSafeInteger(sh.offset) ? { since: sh.offset } : {}),
         // A page reload restores the offset but not xterm's in-memory cells.
         // In-page WebSocket reconnects retain the cells and can use a delta.
-        snapshot: !sh.rendered,
+        snapshot: !sh.rendered || sh.overflow,
       });
     }
     function activate(sid) {
@@ -1234,6 +1235,26 @@
     }
     function stopPing() { if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } }
 
+    const MAX_QUEUED_BYTES = 16 << 20;
+    // xterm parses asynchronously and discards writes past 50 MB of backlog.
+    // Stop well short of that and resync from the daemon's screen instead.
+    function writeOutput(sid, sh, data, capped = true) {
+      if (capped && sh.overflow) return;
+      if (capped && sh.queued + data.length > MAX_QUEUED_BYTES && sh.queued &&
+          daemonFeatures?.includes("session-replay-v1")) { sh.overflow = true; return; }
+      sh.queued += data.length;
+      sh.term.write(data, () => {
+        sh.queued -= data.length;
+        if (sh.overflow && !sh.queued && shells.get(sid) === sh) requestSnapshot(sid, sh);
+      });
+    }
+    function requestSnapshot(sid, sh) {
+      sendJson({
+        type: "open", sid, cols: sh.cols || sh.term.cols, rows: sh.rows || sh.term.rows,
+        ...(Number.isSafeInteger(sh.offset) ? { since: sh.offset } : {}),
+        snapshot: true,
+      });
+    }
     function finishReplay(sid, sh) {
       const replay = sh.replay;
       if (!replay) return;
@@ -1242,13 +1263,7 @@
         sh.offset = replay.to;
         sh.rendered = true;
       }
-      if (replay.resync && ws && ws.readyState === WebSocket.OPEN) {
-        sendJson({
-          type: "open", sid, cols: sh.cols || sh.term.cols, rows: sh.rows || sh.term.rows,
-          ...(Number.isSafeInteger(sh.offset) ? { since: sh.offset } : {}),
-          snapshot: true,
-        });
-      }
+      if (replay.resync) requestSnapshot(sid, sh);
     }
     function beginReplay(m) {
       const sh = shells.get(m.sid);
@@ -1272,7 +1287,7 @@
       if (sh.replay?.remaining) {
         const count = Math.min(sh.replay.remaining, payload.length);
         const part = payload.subarray(0, count);
-        if (sh.replay.apply && count) sh.term.write(part);
+        if (sh.replay.apply && count) writeOutput(sid, sh, part, sh.replay.mode !== "snapshot");
         if (sh.replay.mode === "delta" && sh.replay.apply) {
           sh.offset = shellState.advanceOffset(sh.offset, count);
         }
@@ -1282,7 +1297,7 @@
       }
       if (cursor < payload.length) {
         const live = payload.subarray(cursor);
-        sh.term.write(live);
+        writeOutput(sid, sh, live);
         sh.offset = shellState.advanceOffset(sh.offset, live.length);
         sh.rendered = true;
       }
@@ -1303,7 +1318,7 @@
         case "sessions": syncSessions(m.list || []); break;
         case "reset": {
           const sh = shells.get(m.sid);
-          if (sh) { sh.term.reset(); sh.rendered = false; }
+          if (sh) { sh.term.reset(); sh.rendered = false; sh.overflow = false; }
           break;
         }
         case "session-replay": beginReplay(m); break;
