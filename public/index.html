@@ -560,7 +560,7 @@
       for (const [id, el] of machineEls) if (!ids.has(id)) { el.remove(); machineEls.delete(id); }
 
       machines.forEach((m, i) => {
-        const online = Date.now() - m.last_seen < 6000; // heartbeat freshness
+        const online = m.online; // the relay judges heartbeat freshness, by its own clock
         const label = m.name || m.machine_id.slice(0, 8);
         const meta = online
           // "peers off" only when it deviates: accepting `switchboard exec` from
