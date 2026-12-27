@@ -74,3 +74,13 @@ test('MCP tool calls with non-string names or summaries stay JSON-RPC errors', {
   assert.equal((await call({ name: hostile })).error.code, -32602);
   assert.equal((await call({ name: 'exec', arguments: { machine_id: 'node', command: hostile } })).result.isError, true);
 });
+
+test('the app consent form is bounded like the other bodies', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t);
+  const post = async (body) => relay.mf.dispatchFetch('https://sb.test/app/complete', {
+    method: 'POST', body,
+    headers: { 'content-type': 'application/x-www-form-urlencoded', origin: 'https://sb.test', Cookie: await relay.cookie('owner') },
+  });
+  assert.equal((await post('state=x&pad=' + 'x'.repeat(70000))).status, 413);
+  assert.deepEqual(await (await post('state=x&decision=allow')).json(), { error: 'invalid_state' }, 'a normal form still parses');
+});

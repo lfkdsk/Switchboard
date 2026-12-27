@@ -30,6 +30,18 @@ async function body(request) {
   try { const b = JSON.parse(text); if (!b || typeof b !== 'object' || Array.isArray(b)) fail('bad_json'); return b; }
   catch { fail('bad_json'); }
 }
+// The consent form is a handful of short fields.
+async function form(request) {
+  const reader = request.body?.getReader(), chunks = [];
+  let size = 0;
+  while (reader) {
+    const { done, value } = await reader.read(); if (done) break;
+    size += value.byteLength;
+    if (size > 64 * 1024) { await reader.cancel(); fail('body_too_large', 413); }
+    chunks.push(value);
+  }
+  return new Response(new Blob(chunks), { headers: { 'content-type': request.headers.get('content-type') || '' } }).formData();
+}
 export async function clientToken(env, request) {
   const token = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') || '')?.[1];
   if (!token) return null;
@@ -102,7 +114,7 @@ export async function handleApp(request, env) {
     if (!session) fail('not_signed_in', 401);
     if (p === '/app/complete' && request.method === 'POST') {
       sameOrigin(request);
-      const f = await request.formData(), row = await login(env, f.get('state'));
+      const f = await form(request), row = await login(env, f.get('state'));
       if (!row || row.status !== 'pending') fail('invalid_state');
       if (f.get('csrf') !== await hash((request.headers.get('cookie') || '') + row.state)) fail('invalid_csrf', 403);
       if (!['allow', 'deny'].includes(f.get('decision'))) fail('invalid_decision');
