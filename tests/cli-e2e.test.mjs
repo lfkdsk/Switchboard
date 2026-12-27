@@ -162,3 +162,17 @@ test("an interrupted cp download leaves no partial file", async (t) => {
     assert.equal(r.code, code);
   }
 });
+
+test("stopping the daemon mid-upload leaves no partial file", async (t) => {
+  const f = await cliRelay(t);
+  const source = path.join(f.base, "src");
+  fs.writeFileSync(source, crypto.randomBytes(2_000_000));
+  let chunks = 0;
+  f.state.toDaemon = (m) => m?.type !== "exec-stdin" || ++chunks < 4;
+  const child = f.cp(source, "test:target");
+  await until(() => leftovers(f.home).length && chunks >= 4, "partial file");
+  f.daemon.kill("SIGTERM");
+  await f.daemon.exited;
+  assert.deepEqual(leftovers(f.home), []);
+  child.kill();
+});

@@ -1499,6 +1499,8 @@ async function stopDaemon(code) {
   }
   try { await sessionLog?.closeAll({ status: "interrupted", error: "daemon stopped" }); }
   catch (e) { logErr("could not flush session logs: " + e.message); }
+  // Exiting now means no `close` handler will run to clean these up.
+  for (const tempPath of stagedUploads) try { fs.unlinkSync(tempPath); } catch {}
   process.exit(code);
 }
 
@@ -2210,6 +2212,11 @@ function cancelDownload(id) {
 // should receive the ssh-like hangup, while detached jobs keep writing to disk.
 const activeExecs = new Map();
 const MAX_EXECS = 8;
+const stagedUploads = new Set(); // temp paths of cp uploads not yet renamed or removed
+function discardUpload(upload) {
+  stagedUploads.delete(upload.tempPath);
+  try { fs.unlinkSync(upload.tempPath); } catch {}
+}
 
 function execFail(id, message, principal = null) {
   sendRequestCtl({ type: "exec-exit", id, code: 126, error: message }, principal);
@@ -2259,6 +2266,7 @@ function startExec(msg, principal = null) {
       const tempPath = path.join(parent, `.${path.basename(destination)}.switchboard-${id}.part`);
       const fd = fs.openSync(tempPath, "wx", 0o600);
       fs.closeSync(fd);
+      stagedUploads.add(tempPath);
       upload = { destination, tempPath, mode, expected: null };
       if (process.platform === "win32") {
         selectedShell = "powershell.exe";
@@ -2285,7 +2293,7 @@ function startExec(msg, principal = null) {
         ownerAccountId: scopedSessions() ? principal.accountId : null,
       });
     } catch (e) {
-      if (upload) try { fs.unlinkSync(upload.tempPath); } catch {}
+      if (upload) discardUpload(upload);
       return execFail(id, e.message, principal);
     }
   }
@@ -2301,7 +2309,7 @@ function startExec(msg, principal = null) {
       stdio: ["pipe", "pipe", "pipe"],
     });
   } catch (e) {
-    if (upload) try { fs.unlinkSync(upload.tempPath); } catch {}
+    if (upload) discardUpload(upload);
     if (job) void jobStore.finish(id, { status: "failed", error: e.message });
     return execFail(id, e.message, principal);
   }
@@ -2359,7 +2367,7 @@ function startExec(msg, principal = null) {
 
   child.on("error", (e) => {
     if (!activeExecs.delete(id)) return;
-    if (upload) try { fs.unlinkSync(upload.tempPath); } catch {}
+    if (upload) discardUpload(upload);
     const message = e.code === "ENOENT" ? `shell or working directory not found (${selectedShell}, ${cwd})` : e.message;
     if (detached) void jobStore.finish(id, { status: "failed", error: message });
     else execFail(id, message, principal);
@@ -2372,11 +2380,11 @@ function startExec(msg, principal = null) {
     if (upload) {
       try {
         if (running.uploadProtocolError) {
-          try { fs.unlinkSync(upload.tempPath); } catch {}
+          discardUpload(upload);
           error = running.uploadProtocolError.message;
           code = 1;
         } else if (code !== 0 || signal) {
-          try { fs.unlinkSync(upload.tempPath); } catch {}
+          discardUpload(upload);
           error = "upload failed; partial target was removed";
         } else {
           sha256 = await verifyUploadedFile(upload.tempPath, upload.expected);
@@ -2387,9 +2395,10 @@ function startExec(msg, principal = null) {
             try { fs.unlinkSync(upload.destination); } catch (e) { if (e.code !== "ENOENT") throw e; }
           }
           fs.renameSync(upload.tempPath, upload.destination);
+          stagedUploads.delete(upload.tempPath);
         }
       } catch (e) {
-        try { fs.unlinkSync(upload.tempPath); } catch {}
+        discardUpload(upload);
         error = e.message;
         code = 1;
       }
