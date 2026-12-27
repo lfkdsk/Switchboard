@@ -475,3 +475,16 @@ test("history helpers parse byte and line tails without a dependency", () => {
   assert.equal(stripAnsi("a\x1bPignored\x1b\\b"), "ab");
   assert.equal(lastLines(Buffer.from("one\ntwo\nthree\n"), 2).toString(), "two\nthree\n");
 });
+
+test("nodes prints no control characters from a machine's self-chosen name", async (t) => {
+  // Whoever shares a machine picks its name, platform and arch; an escape
+  // sequence in one could repaint the list this account's owner reads.
+  const hostile = { machine_id: "shared-id", name: "box\x1b[2K\rmy-laptop\x07", platform: "linux\x1b[8m", arch: "x64\n  fake",
+    online: true, peer: true, shared: true, owner_login: "mallory", last_seen: Date.now() };
+  const ctx = { ...fakeContext(), fetch: async () => ({ ok: true, status: 200, json: async () => ({ now: Date.now(), nodes: [hostile] }) }) };
+  const lines = [];
+  t.mock.method(console, "log", (line) => lines.push(String(line)));
+  await peer.cmdNodes(ctx, { json: false });
+  assert.doesNotMatch(lines.join("\n").replace(/\n/g, " "), /[\x00-\x1f\x7f-\x9f]/);
+  assert.match(lines.join("\n"), /shared by @mallory/);
+});

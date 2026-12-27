@@ -67,7 +67,16 @@ async function fetchNodes(ctx) {
   try { body = await r.json(); } catch { fail(`${ctx.server} didn't answer with JSON — is that the right relay?`); }
   // The relay's clock stamped last_seen, so measure "ago" against the relay's
   // now — not ours. Two machines are rarely in sync to the second.
-  return { nodes: body.nodes || [], skew: Date.now() - (body.now || Date.now()) };
+  return { nodes: (body.nodes || []).map(printableNode), skew: Date.now() - (body.now || Date.now()) };
+}
+
+// A machine reports its own name, platform and arch, and a shared one belongs
+// to somebody else. They end up on this terminal, so control characters (an
+// escape sequence could repaint the list, or hide "shared by") are replaced.
+function printableNode(node) {
+  const clean = (v) => (typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f-\u009f]/g, "?") : v);
+  return { ...node, name: clean(node.name), platform: clean(node.platform), arch: clean(node.arch),
+    owner_login: clean(node.owner_login) };
 }
 
 // ws's close() waits up to 30s for the peer's close frame before giving up on
