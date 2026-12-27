@@ -68,3 +68,15 @@ test("an idle machine on the 20s heartbeat stays online on the dashboard", () =>
     await page.click(".m-more");
     assert.equal(await page.isDisabled(".action-delete"), true);
   }));
+
+test("a link that goes silent is reconnected instead of shown as connected", () => withHost({}, async (host, open) => {
+  const page = await open("/"); // clock must be installed before the page connects
+  await page.clock.install();
+  await page.goto(host.origin + "/" + TOKEN);
+  await page.clock.runFor(500);
+  await until(async () => (await page.textContent("#connText")) === "connected", "connected");
+  const stalled = host.sockets[0];
+  host.silent = true;
+  await page.clock.runFor(16000); await page.clock.runFor(16000);
+  await until(() => host.sockets.some((s) => s !== stalled), "a replacement connection");
+}));

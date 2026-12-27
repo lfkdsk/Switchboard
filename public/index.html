@@ -845,7 +845,7 @@
     let awaitingInitialDaemonState = false;
     let accessVia = null;
     let daemonFeatures = null, capabilitiesId = null;
-    let pingTimer = null, lastPingT = 0;
+    let pingTimer = null, lastPingT = 0, heardSincePing = true;
     const shellState = SwitchboardSessionState;
     // The daemon owns the shell list. In account mode the list is scoped to the
     // authenticated account; the machine owner additionally receives labeled
@@ -1200,7 +1200,7 @@
         if (activeSid) activate(activeSid);
         startPing();
       };
-      sock.onmessage = (ev) => { if (!current()) return; if (typeof ev.data === "string") handleJson(ev.data); else handleBinary(ev.data); };
+      sock.onmessage = (ev) => { if (!current()) return; heardSincePing = true; if (typeof ev.data === "string") handleJson(ev.data); else handleBinary(ev.data); };
       sock.onclose = () => { if (!current()) return; stopPing(); failHistoryRequests("disconnected"); if (manualClose) return;
         const legacyHint = conn?.shared && daemonFeatures == null;
         setConn("off", legacyHint
@@ -1214,7 +1214,18 @@
     function sendJson(o) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o)); }
     // 15s: each ping+pong pair is two billable relay messages, and this only
     // feeds the RTT readout — still far under Cloudflare's ~100s WS idle timeout.
-    function startPing() { stopPing(); const probe = () => { if (ws && ws.readyState === WebSocket.OPEN) { lastPingT = Date.now(); sendJson({ type: "ping", t: lastPingT }); } }; probe(); pingTimer = setInterval(probe, 15000); }
+    function startPing() {
+      stopPing(); heardSincePing = true;
+      const probe = () => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        // A half-open socket still reads OPEN and swallows input for minutes.
+        if (!heardSincePing) { connect(); return; }
+        heardSincePing = false;
+        ws.send("ping"); // answered by the relay edge, whether or not the host is up
+        lastPingT = Date.now(); sendJson({ type: "ping", t: lastPingT });
+      };
+      probe(); pingTimer = setInterval(probe, 15000);
+    }
     function stopPing() { if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } }
 
     function finishReplay(sid, sh) {
