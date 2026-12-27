@@ -50,7 +50,9 @@ export async function verifySession(token, secret) {
   if (!token) return null;
   const [body, sig] = token.split(".");
   if (!body || !sig) return null;
-  const ok = await crypto.subtle.verify("HMAC", await hmacKey(secret), b64urlBytes(sig), enc.encode(body));
+  let signature;
+  try { signature = b64urlBytes(sig); } catch { return null; }
+  const ok = await crypto.subtle.verify("HMAC", await hmacKey(secret), signature, enc.encode(body));
   if (!ok) return null;
   let p;
   try { p = JSON.parse(dec.decode(b64urlBytes(body))); } catch { return null; }
@@ -62,12 +64,15 @@ function getCookie(request, name) {
   const h = request.headers.get("Cookie") || "";
   for (const part of h.split(/;\s*/)) {
     const i = part.indexOf("=");
-    if (i > -1 && part.slice(0, i) === name) return decodeURIComponent(part.slice(i + 1));
+    if (i > -1 && part.slice(0, i) === name) {
+      try { return decodeURIComponent(part.slice(i + 1)); } catch { return null; }
+    }
   }
   return null;
 }
+export const sessionToken = (request) => getCookie(request, COOKIE);
 export function getSession(request, env) {
-  return verifySession(getCookie(request, COOKIE), env.SESSION_SECRET);
+  return verifySession(sessionToken(request), env.SESSION_SECRET);
 }
 function sessionCookie(token) {
   return [`${COOKIE}=${token}`, "Path=/", "HttpOnly", "Secure", "SameSite=Lax", `Max-Age=${SESSION_TTL}`].join("; ");
@@ -105,10 +110,33 @@ export function handleLogin(url) {
   return new Response(null, { status: 302, headers: { Location: auth.toString() } });
 }
 
+// Dashboard and login bodies are a few short fields. Returns the object, or a
+// ready 400/413 response; `fields` must all be non-empty strings.
+const MAX_JSON_BODY = 64 * 1024;
+export async function readFields(request, fields) {
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder();
+  let size = 0, text = "";
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_JSON_BODY) {
+      await reader.cancel();
+      return json({ error: "request body is too large" }, 413);
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  let body;
+  try { body = JSON.parse(text + decoder.decode()); } catch { return json({ error: "bad json" }, 400); }
+  const missing = fields.filter((field) => typeof body?.[field] !== "string" || !body[field]);
+  return missing.length ? json({ error: "missing " + missing.join("/") }, 400) : body;
+}
+
 // POST /auth/session { github_token } → verify + set cookie.
 export async function handleSession(request, env) {
-  let body;
-  try { body = await request.json(); } catch { return json({ error: "bad json" }, 400); }
+  const body = await readFields(request, ["github_token"]);
+  if (body instanceof Response) return body;
   const gh = await githubUser(body.github_token);
   if (!gh) return json({ error: "invalid github token" }, 401);
   const token = await signSession(
@@ -151,6 +179,10 @@ export function sameOriginPost(request) {
   const origin = request.headers.get('origin');
   if (origin === new URL(request.url).origin) return true;
   return origin === 'null' && request.headers.get('sec-fetch-site') === 'same-origin';
+}
+
+export function isJson(request) {
+  return /^application\/json\s*(;|$)/i.test(request.headers.get('content-type') || '');
 }
 
 // CSP form-action for a consent page. Chrome applies form-action to the redirect that follows a

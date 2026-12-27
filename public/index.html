@@ -269,14 +269,6 @@
     </div>
   </div>
 
-  <!-- CLI AUTHORIZED -->
-  <div class="view center" id="view-cli">
-    <div class="card" style="text-align:center">
-      <h1 id="cliMsg">Authorizing…</h1>
-      <p id="cliSub" class="muted"></p>
-    </div>
-  </div>
-
   <div id="drop">Drop files to upload</div>
   <div id="toasts"></div>
 
@@ -307,7 +299,10 @@
       if (name !== "dashboard" && dashTimer) { clearInterval(dashTimer); dashTimer = null; }
     }
 
-    $("brand").onclick = () => { if (session) goDashboard(); else showView("landing"); };
+    // Enter that confirms an input-method composition is not a submit; Safari
+    // clears isComposing by then and only keyCode 229 gives it away.
+    const isEnter = (event) => event.key === "Enter" && !event.isComposing && event.keyCode !== 229;
+    $("brand").onclick = () => { closeTerminal(); if (session) goDashboard(); else showView("landing"); };
     $("githubBtn").onclick = () => { location.href = "/auth/login"; };
     $("signOutBtn").onclick = async () => { await api("/auth/logout", { method: "POST" }); session = null; cleanUrl(); showView("landing"); };
     $("refreshBtn").addEventListener("click", () => void renderApps());
@@ -321,14 +316,14 @@
       try { await navigator.clipboard.writeText($("connectorTokenValue").textContent); $("copyConnectorTokenBtn").textContent = "Copied"; }
       catch { $("copyConnectorTokenBtn").textContent = "Select and copy above"; }
     };
-    $("shareCodeInput").addEventListener("keydown", (event) => { if (event.key === "Enter") redeemShareCode(); });
+    $("shareCodeInput").addEventListener("keydown", (event) => { if (isEnter(event)) redeemShareCode(); });
     $("backBtn").onclick = () => { closeTerminal(); goDashboard(); };
     $("tokenBtn").onclick = () => {
       const t = $("tokenInput").value.trim();
       if (t.length < 24) { $("landingErr").textContent = "Token must be at least 24 characters."; return; }
       openTerminal({ mode: "token", token: t });
     };
-    $("tokenInput").addEventListener("keydown", (e) => { if (e.key === "Enter") $("tokenBtn").click(); });
+    $("tokenInput").addEventListener("keydown", (e) => { if (isEnter(e)) $("tokenBtn").click(); });
     function cleanUrl() { history.replaceState(null, "", location.pathname); }
 
     // ---- init / OAuth return ----------------------------------------------
@@ -343,7 +338,7 @@
         session = await r.json();
         if (state.startsWith("app:")) { location.href = "/app-login?state=" + encodeURIComponent(state.slice(4)); return; }
         if (state.startsWith("oauth:")) { location.href = "/oauth/authorize?request_id=" + encodeURIComponent(state.slice(6)); return; }
-        if (state.startsWith("cli:")) return completeCli(state.slice(4));
+        if (state.startsWith("cli:")) { location.href = "/cli-login?state=" + encodeURIComponent(state.slice(4)); return; }
         return goDashboard();
       }
       if (hash.get("oauth_error")) { showView("landing"); $("landingErr").textContent = "GitHub: " + hash.get("oauth_error"); history.replaceState(null, "", location.pathname); return; }
@@ -369,12 +364,6 @@
         showView("landing"); $("landingErr").textContent = "Sign in to open this machine."; return;
       }
       return session ? goDashboard() : showView("landing");
-    }
-    async function completeCli(state) {
-      showView("cli"); $("cliMsg").textContent = "Authorizing the CLI…";
-      const r = await api("/cli/complete", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ state }) });
-      if (r.ok) { $("cliMsg").textContent = "✓ CLI authorized"; $("cliSub").textContent = "Return to your terminal — it will continue automatically."; }
-      else { $("cliMsg").textContent = "Authorization failed"; $("cliSub").textContent = "The login link may have expired. Run `switchboard login` again."; }
     }
 
     // ---- dashboard ---------------------------------------------------------
@@ -549,7 +538,15 @@
         machines = (mine.machines || []).concat(shared.machines || []);
         dashboardMachines = machines;
       }
-      catch { dashboardMachines = []; if (!silent) { list.innerHTML = '<div class="empty">Could not load machines.</div>'; machineEls.clear(); } return; }
+      catch {
+        dashboardMachines = [];
+        for (const el of machineEls.values()) {
+          el.querySelector(".dot").className = "dot wait";
+          el.querySelector(".meta").textContent = "status unknown — couldn't refresh, retrying";
+        }
+        if (!silent) { list.innerHTML = '<div class="empty">Could not load machines.</div>'; machineEls.clear(); }
+        return;
+      }
       if (!machines.length) { dashboardMachines = []; list.innerHTML = '<div class="empty">No machines yet. Run <code>npx @switch-board/cli login</code> on a host to bind it.</div>'; machineEls.clear(); return; }
 
       // Drop the placeholder / error text the first time we have real rows.
@@ -560,7 +557,7 @@
       for (const [id, el] of machineEls) if (!ids.has(id)) { el.remove(); machineEls.delete(id); }
 
       machines.forEach((m, i) => {
-        const online = Date.now() - m.last_seen < 6000; // heartbeat freshness
+        const online = !!m.online; // the relay judges freshness: its clock, its heartbeat window
         const label = m.name || m.machine_id.slice(0, 8);
         const meta = online
           // "peers off" only when it deviates: accepting `switchboard exec` from
@@ -845,18 +842,18 @@
     let awaitingInitialDaemonState = false;
     let accessVia = null;
     let daemonFeatures = null, capabilitiesId = null;
-    let pingTimer = null, lastPingT = 0;
+    let pingTimer = null, lastPingT = 0, heardSincePing = true;
     const shellState = SwitchboardSessionState;
     // The daemon owns the shell list. In account mode the list is scoped to the
     // authenticated account; the machine owner additionally receives labeled
     // visitor sessions for supervision. Nothing is persisted in browser storage.
     const shells = new Map(); // sid -> { term, fit, host, tab, label, opened, offset, rendered, replay }
     let activeSid = null, bootstrapped = false;
+    const closedSids = new Set(); // closed on this connection; a list in flight may still name them
     const uploads = new Map(), downloads = new Map();
     const historyRequests = new Map();
     const historyView = {
-      sid: null, from: 0, end: 0, loading: false, lines: [], matches: [], match: -1,
-      decoder: new TextDecoder(), pending: "",
+      sid: null, from: 0, end: 0, loading: false, load: 0, lines: [], matches: [], match: -1,
     };
 
     function wsUrl() {
@@ -870,6 +867,8 @@
     function disposeShells() {
       for (const sh of shells.values()) { try { sh.term.dispose(); } catch {} sh.host.remove(); sh.tab.remove(); }
       shells.clear(); activeSid = null;
+      $("historyPanel").hidden = true;
+      historyView.lines = []; renderHistoryRows();
     }
 
     function openTerminal(c) {
@@ -940,6 +939,8 @@
         term, fit, host, tab, label: lbl, opened: false,
         cols: 0, rows: 0, offset: null,
         rendered: false, replay: null, readOnly: false,
+        queued: 0, overflow: false,
+        unlisted: false, // opened here, not in a session list from the daemon yet
       };
       shells.set(sid, sh);
       return sh;
@@ -978,7 +979,7 @@
         ...(Number.isSafeInteger(sh.offset) ? { since: sh.offset } : {}),
         // A page reload restores the offset but not xterm's in-memory cells.
         // In-page WebSocket reconnects retain the cells and can use a delta.
-        snapshot: !sh.rendered,
+        snapshot: !sh.rendered || sh.overflow,
       });
     }
     function activate(sid) {
@@ -989,8 +990,9 @@
       attachShell(sid, sh);
       sh.term.focus();
     }
-    function newShell() { const sid = crypto.randomUUID(); ensureShell(sid); activate(sid); }
+    function newShell() { const sid = crypto.randomUUID(); ensureShell(sid).unlisted = true; activate(sid); }
     function closeShell(sid) {
+      if (ws && ws.readyState === WebSocket.OPEN) closedSids.add(sid);
       sendJson({ type: "close", sid });
       removeShell(sid);
     }
@@ -1019,8 +1021,15 @@
       historyRequests.clear();
     }
     function stripHistoryAnsi(input) {
-      return input
-        .replace(/\x1b\](?:[^\x07\x1b]|\x1b(?!\\))*(?:\x07|\x1b\\)/g, "")
+      // OSC strings by hand: a regex rescans to the end for each unterminated one.
+      const terminator = /\x07|\x1b\\/g;
+      let text = "", at = 0;
+      for (let start; (start = input.indexOf("\x1b]", at)) >= 0; at = terminator.lastIndex) {
+        terminator.lastIndex = start + 2;
+        if (!terminator.exec(input)) break;
+        text += input.slice(at, start);
+      }
+      return (text + input.slice(at))
         .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
         .replace(/\x1b[@-_]/g, "")
         .replace(/\r(?!\n)/g, "\n");
@@ -1067,31 +1076,33 @@
       } catch (error) { $("historyStatus").textContent = error.message; }
     }
     async function loadHistoryRange(from, end) {
-      if (historyView.loading) return;
-      historyView.loading = true; historyView.pending = ""; historyView.lines = [];
+      const load = ++historyView.load, sid = historyView.sid; // a newer load supersedes this one
+      const decoder = new TextDecoder(), lines = [];
+      let pending = "";
+      historyView.loading = true;
       $("historyStatus").textContent = "Loading history…";
       let cursor = from;
       try {
         while (cursor < end) {
-          const result = await historyRequest({ type: "sess-read", sid: historyView.sid,
+          const result = await historyRequest({ type: "sess-read", sid,
             from: cursor, len: Math.min(64 * 1024, end - cursor) });
+          if (load !== historyView.load) return;
           if (result.type === "sess-error") throw new Error(result.message || "History read failed");
           const bytes = b64ToBytes(result.data || "");
           const folded = foldHistoryAlt(bytes, Number(result.off) || cursor, result.alternateScreens);
-          const text = historyView.decoder.decode(folded, { stream: true });
-          historyView.pending += text;
-          const parts = historyView.pending.split("\n");
-          historyView.pending = parts.pop(); historyView.lines.push(...parts);
+          pending += decoder.decode(folded, { stream: true });
+          const parts = pending.split("\n");
+          pending = parts.pop(); for (const part of parts) lines.push(part);
           const next = Number(result.next);
           if (!bytes.length || !Number.isSafeInteger(next) || next <= cursor) break;
           cursor = next;
         }
-        historyView.pending += historyView.decoder.decode();
-        const clean = stripHistoryAnsi(historyView.lines.join("\n") + "\n" + historyView.pending);
+        pending += decoder.decode();
+        const clean = stripHistoryAnsi(lines.join("\n") + "\n" + pending);
         historyView.lines = clean.split("\n"); historyView.from = from;
         updateHistorySearch(); renderHistoryRows();
-      } catch (error) { $("historyStatus").textContent = error.message; }
-      finally { historyView.loading = false; }
+      } catch (error) { if (load === historyView.load) $("historyStatus").textContent = error.message; }
+      finally { if (load === historyView.load) historyView.loading = false; }
     }
     function updateHistorySearch() {
       const query = $("historySearch").value.toLowerCase();
@@ -1134,7 +1145,7 @@
     }
     $("btnHistory").onclick = openHistory;
     $("historyClose").onclick = () => { $("historyPanel").hidden = true; };
-    $("historyOlder").onclick = () => loadHistoryRange(Math.max(historyView.first, historyView.from - 256 * 1024), historyView.end);
+    $("historyOlder").onclick = () => { if (!historyView.loading) loadHistoryRange(Math.max(historyView.first, historyView.from - 256 * 1024), historyView.end); };
     $("historySearch").oninput = () => { updateHistorySearch(); renderHistoryRows(); };
     $("historyPrev").onclick = () => moveHistoryMatch(-1);
     $("historyNext").onclick = () => moveHistoryMatch(1);
@@ -1146,9 +1157,11 @@
       // daemon restart are adopted in directory order: sort so tabs stay put.
       const ordered = [...listArr].sort((a, b) => (a.startedAt || 0) - (b.startedAt || 0));
       for (const e of ordered) {
+        if (closedSids.has(e.sid)) continue; // re-attaching would start a new shell
         ids.add(e.sid);
         const sh = ensureShell(e.sid);
         const cwdLabel = e.cwd ? e.cwd.split("/").filter(Boolean).pop() || "/" : "shell";
+        sh.unlisted = false;
         sh.readOnly = e.mine === false;
         sh.label.textContent = e.mine === false ? `visitor · ${cwdLabel}` : cwdLabel;
         sh.tab.title = e.mine === false
@@ -1156,7 +1169,8 @@
           : e.cwd || "";
         attachShell(e.sid, sh);
       }
-      for (const sid of [...shells.keys()]) if (!ids.has(sid)) removeShell(sid);
+      // A list generated before our `open` arrived cannot know that shell.
+      for (const [sid, sh] of [...shells]) if (!ids.has(sid) && !sh.unlisted) removeShell(sid);
       if (!activeSid && shells.size) activate(shells.keys().next().value);
       if (!bootstrapped) { bootstrapped = true; if (!shells.size) newShell(); }
     }
@@ -1166,8 +1180,14 @@
     function dropSocket(sock) {
       if (!sock) return;
       sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
-      failHistoryRequests("disconnected");
+      failHistoryRequests("disconnected"); failTransfers("disconnected");
       try { sock.close(); } catch {}
+    }
+    // The daemon abandons transfers with the link, so none of these can finish.
+    function failTransfers(reason) {
+      for (const up of uploads.values()) { up.resolveReady(); toast(`Upload failed: ${up.name} — ${reason}`, "err"); }
+      for (const d of downloads.values()) toast(`Download failed: ${d.name} — ${reason}`, "err");
+      uploads.clear(); downloads.clear();
     }
     function connect() {
       // The relay fans daemon output out to *every* browser socket on the
@@ -1183,6 +1203,7 @@
       sock.onopen = () => {
         if (!current()) return;
         awaitingInitialDaemonState = true;
+        closedSids.clear();
         daemonFeatures = null;
         capabilitiesId = crypto.randomUUID();
         sendJson({ type: "capabilities", id: capabilitiesId });
@@ -1193,8 +1214,8 @@
         if (activeSid) activate(activeSid);
         startPing();
       };
-      sock.onmessage = (ev) => { if (!current()) return; if (typeof ev.data === "string") handleJson(ev.data); else handleBinary(ev.data); };
-      sock.onclose = () => { if (!current()) return; stopPing(); failHistoryRequests("disconnected"); if (manualClose) return;
+      sock.onmessage = (ev) => { if (!current()) return; heardSincePing = true; if (typeof ev.data === "string") handleJson(ev.data); else handleBinary(ev.data); };
+      sock.onclose = () => { if (!current()) return; stopPing(); failHistoryRequests("disconnected"); failTransfers("disconnected"); if (manualClose) return;
         const legacyHint = conn?.shared && daemonFeatures == null;
         setConn("off", legacyHint
           ? "shared host unavailable — ask the owner to upgrade its daemon"
@@ -1207,9 +1228,40 @@
     function sendJson(o) { if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(o)); }
     // 15s: each ping+pong pair is two billable relay messages, and this only
     // feeds the RTT readout — still far under Cloudflare's ~100s WS idle timeout.
-    function startPing() { stopPing(); const probe = () => { if (ws && ws.readyState === WebSocket.OPEN) { lastPingT = Date.now(); sendJson({ type: "ping", t: lastPingT }); } }; probe(); pingTimer = setInterval(probe, 15000); }
+    function startPing() {
+      stopPing(); heardSincePing = true;
+      const probe = () => {
+        if (!ws || ws.readyState !== WebSocket.OPEN) return;
+        // A half-open socket still reads OPEN and swallows input for minutes.
+        if (!heardSincePing) { connect(); return; }
+        heardSincePing = false;
+        ws.send("ping"); // answered by the relay edge, whether or not the host is up
+        lastPingT = Date.now(); sendJson({ type: "ping", t: lastPingT });
+      };
+      probe(); pingTimer = setInterval(probe, 15000);
+    }
     function stopPing() { if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } }
 
+    const MAX_QUEUED_BYTES = 16 << 20;
+    // xterm parses asynchronously and discards writes past 50 MB of backlog.
+    // Stop well short of that and resync from the daemon's screen instead.
+    function writeOutput(sid, sh, data, capped = true) {
+      if (capped && sh.overflow) return;
+      if (capped && sh.queued + data.length > MAX_QUEUED_BYTES && sh.queued &&
+          daemonFeatures?.includes("session-replay-v1")) { sh.overflow = true; return; }
+      sh.queued += data.length;
+      sh.term.write(data, () => {
+        sh.queued -= data.length;
+        if (sh.overflow && !sh.queued && shells.get(sid) === sh) requestSnapshot(sid, sh);
+      });
+    }
+    function requestSnapshot(sid, sh) {
+      sendJson({
+        type: "open", sid, cols: sh.cols || sh.term.cols, rows: sh.rows || sh.term.rows,
+        ...(Number.isSafeInteger(sh.offset) ? { since: sh.offset } : {}),
+        snapshot: true,
+      });
+    }
     function finishReplay(sid, sh) {
       const replay = sh.replay;
       if (!replay) return;
@@ -1218,13 +1270,7 @@
         sh.offset = replay.to;
         sh.rendered = true;
       }
-      if (replay.resync && ws && ws.readyState === WebSocket.OPEN) {
-        sendJson({
-          type: "open", sid, cols: sh.cols || sh.term.cols, rows: sh.rows || sh.term.rows,
-          ...(Number.isSafeInteger(sh.offset) ? { since: sh.offset } : {}),
-          snapshot: true,
-        });
-      }
+      if (replay.resync) requestSnapshot(sid, sh);
     }
     function beginReplay(m) {
       const sh = shells.get(m.sid);
@@ -1248,7 +1294,7 @@
       if (sh.replay?.remaining) {
         const count = Math.min(sh.replay.remaining, payload.length);
         const part = payload.subarray(0, count);
-        if (sh.replay.apply && count) sh.term.write(part);
+        if (sh.replay.apply && count) writeOutput(sid, sh, part, sh.replay.mode !== "snapshot");
         if (sh.replay.mode === "delta" && sh.replay.apply) {
           sh.offset = shellState.advanceOffset(sh.offset, count);
         }
@@ -1258,7 +1304,7 @@
       }
       if (cursor < payload.length) {
         const live = payload.subarray(cursor);
-        sh.term.write(live);
+        writeOutput(sid, sh, live);
         sh.offset = shellState.advanceOffset(sh.offset, live.length);
         sh.rendered = true;
       }
@@ -1279,13 +1325,14 @@
         case "sessions": syncSessions(m.list || []); break;
         case "reset": {
           const sh = shells.get(m.sid);
-          if (sh) { sh.term.reset(); sh.rendered = false; }
+          // RIS, not term.reset(): it must land after output xterm has yet to parse.
+          if (sh) { sh.term.write("\x1bc"); sh.rendered = false; sh.overflow = false; }
           break;
         }
         case "session-replay": beginReplay(m); break;
         case "pong": if (m.t === lastPingT) $("rttVal").textContent = (Date.now() - m.t) + "ms"; break;
         case "stats": updateStats(m); break;
-        case "exit": { const sh = shells.get(m.sid); if (sh) sh.term.write(`\r\n\x1b[33m[exited ${m.code}]\x1b[0m\r\n`); break; }
+        case "exit": { const sh = shells.get(m.sid); if (sh) { sh.unlisted = false; sh.term.write(`\r\n\x1b[33m[exited ${m.code}]\x1b[0m\r\n`); } break; }
         case "_relay":
           if (m.event === "access-context") {
             accessVia = m.accessVia;
@@ -1312,7 +1359,9 @@
           } else {
             const initialDaemonState = awaitingInitialDaemonState;
             awaitingInitialDaemonState = false;
+            if (!initialDaemonState) failTransfers("host disconnected");
             if (m.event === "daemon-online" && !initialDaemonState) {
+              closedSids.clear();
               for (const sh of shells.values()) sh.opened = false;
               for (const [sid, sh] of shells) attachShell(sid, sh);
               sendJson({ type: "list-sessions" });
@@ -1326,7 +1375,7 @@
         case "dl-error": downloads.delete(m.id); toast("Download failed: " + m.message, "err"); break;
         case "ul-ready": uploads.get(m.id)?.resolveReady?.(); break;
         case "ul-done": uploads.delete(m.id); toast("Uploaded " + m.name, "ok"); break;
-        case "ul-error": uploads.delete(m.id); toast("Upload failed: " + m.message, "err"); break;
+        case "ul-error": uploads.get(m.id)?.resolveReady(); uploads.delete(m.id); toast("Upload failed: " + m.message, "err"); break;
       }
     }
     function updateStats(s) {
@@ -1345,8 +1394,10 @@
       const id = crypto.randomUUID();
       const ready = new Promise((res) => uploads.set(id, { name: file.name, resolveReady: res }));
       sendJson({ type: "ul-open", id, sid: activeSid, name: file.name }); await ready;
+      if (!uploads.has(id)) return; // refused, or the link went away
       const CHUNK = 64 * 1024;
-      for (let off = 0; off < file.size; off += CHUNK) { const slice = new Uint8Array(await file.slice(off, off + CHUNK).arrayBuffer()); sendJson({ type: "ul-chunk", id, data: bytesToB64(slice) }); await drain(); }
+      for (let off = 0; off < file.size; off += CHUNK) { const slice = new Uint8Array(await file.slice(off, off + CHUNK).arrayBuffer()); if (!uploads.has(id)) return; sendJson({ type: "ul-chunk", id, data: bytesToB64(slice) }); await drain(); }
+      if (!uploads.has(id)) return;
       sendJson({ type: "ul-end", id });
     }
     function drain() { return new Promise((res) => { const c = () => { if (!ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount < 1 << 20) res(); else setTimeout(c, 20); }; c(); }); }
@@ -1361,7 +1412,9 @@
     window.addEventListener("dragover", (e) => { if (ws) e.preventDefault(); });
     window.addEventListener("dragleave", (e) => { e.preventDefault(); if (--dragDepth <= 0) { dragDepth = 0; dropEl.classList.remove("show"); } });
     window.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; dropEl.classList.remove("show"); if (!ws) return; for (const f of e.dataTransfer.files) uploadFile(f); });
-    window.addEventListener("resize", () => { const sh = shells.get(activeSid); if (sh) fitShell(activeSid, sh); });
+    const fitActive = () => { const sh = shells.get(activeSid); if (sh) fitShell(activeSid, sh); };
+    window.addEventListener("resize", fitActive);
+    new ResizeObserver(fitActive).observe($("termHost")); // the header wraps, the notice appears
     window.addEventListener("pagehide", () => {
       // Legacy daemons use client-gone to reap PTYs. Holder-aware daemons own
       // their disconnected-session lease, so notifying them would defeat reload recovery.

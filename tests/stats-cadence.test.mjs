@@ -60,3 +60,13 @@ test("a forced send resets the clock for the next tick", () => {
   assert.equal(c.shouldSend(T0 + 20000), false, "idle interval measured from the forced send");
   assert.equal(c.shouldSend(T0 + 5000 + 20000), true);
 });
+
+test("a clock that is set back does not silence the heartbeat", () => {
+  const c = createStatsCadence();
+  let now = 100 * 3600 * 1000;
+  assert.equal(c.shouldSend(now), true);
+  now -= 8 * 3600 * 1000; // NTP corrects a clock that booted eight hours ahead
+  let sent = 0;
+  for (let tick = 0; tick < 30; tick++) { now += 2000; if (c.shouldSend(now)) sent++; }
+  assert.ok(sent >= 2, `${sent} frames in a minute: the relay marks the machine offline`);
+});

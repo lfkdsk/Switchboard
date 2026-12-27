@@ -163,6 +163,10 @@ async function createLegacyJobRecord() {
   await store.finish("legacy-job-0001", { exitCode: 0 });
 }
 
+// These sockets stand in for a dashboard tab, which always sends its Origin.
+function dashboardHeaders(url, cookie) {
+  return { Cookie: cookieHeader(cookie), Origin: new URL(url).origin.replace(/^ws/, "http") };
+}
 function cookieHeader(token) { return `sb_session=${encodeURIComponent(token)}`; }
 
 class BrowserSocket {
@@ -178,7 +182,7 @@ class BrowserSocket {
   }
 
   async connect() {
-    const ws = new WebSocket(this.url, { headers: { Cookie: cookieHeader(this.cookie) } });
+    const ws = new WebSocket(this.url, { headers: dashboardHeaders(this.url, this.cookie) });
     this.ws = ws;
     sockets.add(ws);
     ws.on("message", (data, isBinary) => {
@@ -286,7 +290,7 @@ async function connectLegacyDaemon(url) {
 
 async function rejectedWebSocket(url, cookie) {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(url, { headers: { Cookie: cookieHeader(cookie) } });
+    const ws = new WebSocket(url, { headers: dashboardHeaders(url, cookie) });
     let settled = false;
     const timer = setTimeout(() => finish(new Error("legacy grant handshake timed out")), 15000);
     const finish = (error, value) => {
@@ -312,7 +316,7 @@ async function rejectedWebSocket(url, cookie) {
 async function api(origin, cookie, pathname, body) {
   const response = await fetch(origin + pathname, {
     method: "POST",
-    headers: { Cookie: cookieHeader(cookie), "content-type": "application/json" },
+    headers: { ...dashboardHeaders(origin, cookie), "content-type": "application/json" },
     body: JSON.stringify(body),
   });
   let value = null;

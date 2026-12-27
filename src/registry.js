@@ -16,13 +16,6 @@ function randHex(n = 32) {
 }
 
 // ---- agent tokens --------------------------------------------------------
-export async function mintAgentToken(env, account) {
-  const token = randHex(32);
-  await env.DB.prepare(
-    "INSERT INTO agent_tokens (token_hash, account_id, account_login, created_at) VALUES (?,?,?,?)",
-  ).bind(await sha256hex(token), account.id, account.login, Date.now()).run();
-  return token;
-}
 export async function verifyAgentToken(env, token) {
   if (!token) return null;
   const hash = await sha256hex(token);
@@ -190,8 +183,8 @@ const SHARE_CODE_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const SHARE_CODE_LENGTH = 20; // 100 bits; compact enough to copy, infeasible to guess
 const SHARE_CODE_TTL_MS = 10 * 60 * 1000;
 
-function newShareCode() {
-  const bytes = crypto.getRandomValues(new Uint8Array(SHARE_CODE_LENGTH));
+function newShareCode(length = SHARE_CODE_LENGTH) {
+  const bytes = crypto.getRandomValues(new Uint8Array(length));
   return [...bytes].map((b) => SHARE_CODE_ALPHABET[b & 31]).join("");
 }
 function normalizeShareCode(code) {
@@ -250,31 +243,33 @@ export async function redeemShareCode(env, code, account) {
   if (!owner) return { ok: false, reason: "invalid" };
   if (owner.account_id === account.id) return { ok: false, reason: "self" };
 
-  // Claim first with a conditional write. A concurrent redeemer then changes
-  // zero rows and cannot receive a grant.
-  const claim = await env.DB.prepare(
-    `UPDATE machine_share_codes
-        SET redeemed_at=?, redeemed_by_id=?, redeemed_by_login=?
-      WHERE code_hash=? AND redeemed_at IS NULL AND expires_at>?
-        AND (access_expires_at IS NULL OR access_expires_at>?)`,
-  ).bind(now, account.id, account.login, codeHash, now, now).run();
-  if (changed(claim) !== 1) return { ok: false, reason: "invalid" };
-
-  await env.DB.prepare(
-    `INSERT INTO machine_grants
-       (machine_id, grantee_id, grantee_login, granted_by_id, granted_by_login, created_at, expires_at, revoked_at)
-     VALUES (?,?,?,?,?,?,?,NULL)
-     ON CONFLICT (machine_id, grantee_id) DO UPDATE SET
-       grantee_login=excluded.grantee_login,
-       granted_by_id=excluded.granted_by_id,
-       granted_by_login=excluded.granted_by_login,
-       created_at=excluded.created_at,
-       expires_at=excluded.expires_at,
-       revoked_at=NULL`,
-  ).bind(
-    share.machine_id, account.id, account.login, owner.account_id, owner.account_login,
-    now, share.access_expires_at ?? null,
-  ).run();
+  // Claim and grant in one transaction. A concurrent redeemer changes zero
+  // rows and receives nothing; a machine deleted in between takes the grant
+  // with it instead of leaving one for the id's next registration to revive.
+  const [claim, granted] = await env.DB.batch([
+    env.DB.prepare(
+      `UPDATE machine_share_codes
+          SET redeemed_at=?, redeemed_by_id=?, redeemed_by_login=?
+        WHERE code_hash=? AND redeemed_at IS NULL AND expires_at>?
+          AND (access_expires_at IS NULL OR access_expires_at>?)`,
+    ).bind(now, account.id, account.login, codeHash, now, now),
+    env.DB.prepare(
+      `INSERT INTO machine_grants
+         (machine_id, grantee_id, grantee_login, granted_by_id, granted_by_login, created_at, expires_at, revoked_at)
+       SELECT c.machine_id, c.redeemed_by_id, c.redeemed_by_login, m.account_id, m.account_login,
+              c.redeemed_at, c.access_expires_at, NULL
+         FROM machine_share_codes c JOIN machines m ON m.machine_id=c.machine_id
+        WHERE c.code_hash=? AND c.redeemed_at=? AND c.redeemed_by_id=? AND m.account_id=?
+       ON CONFLICT (machine_id, grantee_id) DO UPDATE SET
+         grantee_login=excluded.grantee_login,
+         granted_by_id=excluded.granted_by_id,
+         granted_by_login=excluded.granted_by_login,
+         created_at=excluded.created_at,
+         expires_at=excluded.expires_at,
+         revoked_at=NULL`,
+    ).bind(codeHash, now, account.id, owner.account_id),
+  ]);
+  if (changed(claim) !== 1 || changed(granted) !== 1) return { ok: false, reason: "invalid" };
 
   return {
     ok: true,
@@ -358,29 +353,56 @@ export async function activeGrantSnapshot(env, machineId, ownerId, now = Date.no
 }
 
 // ---- CLI-login handshake (PKCE-like) -------------------------------------
-export async function cliStart(env, state, verifierHash) {
-  await env.DB.prepare("DELETE FROM cli_logins WHERE created_at < ?").bind(Date.now() - 600000).run();
-  await env.DB.prepare(
-    "INSERT OR REPLACE INTO cli_logins (state, verifier_hash, status, created_at) VALUES (?,?, 'pending', ?)",
-  ).bind(state, verifierHash, Date.now()).run();
+const CLI_LOGIN_TTL_MS = 600000;
+// Returns null when `state` is taken. `showCode` means the CLI will print the
+// returned code for the person approving it to compare.
+export async function cliStart(env, state, verifierHash, showCode = false) {
+  await env.DB.prepare("DELETE FROM cli_logins WHERE created_at < ?").bind(Date.now() - CLI_LOGIN_TTL_MS).run();
+  const code = showCode ? formatShareCode(newShareCode(8)) : null;
+  // The state travels in the browser URL, so knowing it must not be enough to
+  // swap in another verifier and collect the agent token.
+  const inserted = await env.DB.prepare(
+    "INSERT OR IGNORE INTO cli_logins (state, verifier_hash, status, created_at, user_code) VALUES (?,?, 'pending', ?, ?)",
+  ).bind(state, verifierHash, Date.now(), code).run();
+  return changed(inserted) === 1 ? { code } : null;
 }
-// Called by the signed-in browser page; mints the agent token for `state`.
+// The unanswered login a browser is being asked about, or null.
+export function pendingCliLogin(env, state) {
+  return env.DB.prepare("SELECT state, user_code FROM cli_logins WHERE state=? AND status='pending' AND created_at>=?")
+    .bind(state, Date.now() - CLI_LOGIN_TTL_MS).first();
+}
+export async function cliDeny(env, state) {
+  const denied = await env.DB.prepare("UPDATE cli_logins SET status='denied' WHERE state=? AND status='pending' AND created_at>=?")
+    .bind(state, Date.now() - CLI_LOGIN_TTL_MS).run();
+  return changed(denied) === 1;
+}
+// Called once the signed-in person approves; mints the agent token for `state`.
 export async function cliComplete(env, state, account) {
-  const row = await env.DB.prepare("SELECT state FROM cli_logins WHERE state=?").bind(state).first();
+  const row = await env.DB.prepare("SELECT status, account_id FROM cli_logins WHERE state=? AND created_at>=?")
+    .bind(state, Date.now() - CLI_LOGIN_TTL_MS).first();
   if (!row) return false;
-  const agentToken = await mintAgentToken(env, account);
-  await env.DB.prepare(
-    "UPDATE cli_logins SET status='ready', account_id=?, account_login=?, agent_token=? WHERE state=?",
-  ).bind(account.id, account.login, agentToken, state).run();
-  return true;
+  // Resubmitting the approval is harmless, but a second account must not take over a
+  // login that is waiting to be collected.
+  if (row.status !== "pending") return row.status === "ready" && row.account_id === account.id;
+  const agentToken = randHex(32);
+  const results = await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE cli_logins SET status='ready', account_id=?, account_login=?, agent_token=? WHERE state=? AND status='pending'",
+    ).bind(account.id, account.login, agentToken, state),
+    env.DB.prepare(
+      `INSERT INTO agent_tokens (token_hash, account_id, account_login, created_at)
+       SELECT ?,?,?,? FROM cli_logins WHERE state=? AND agent_token=?`,
+    ).bind(await sha256hex(agentToken), account.id, account.login, Date.now(), state, agentToken),
+  ]);
+  return changed(results[0]) === 1;
 }
 // Called by the CLI; returns the agent token exactly once, gated by the verifier.
 export async function cliPoll(env, state, verifier) {
   const row = await env.DB.prepare(
-    "SELECT verifier_hash, status, agent_token, account_login FROM cli_logins WHERE state=?",
-  ).bind(state).first();
+    "SELECT verifier_hash, status, agent_token, account_login FROM cli_logins WHERE state=? AND created_at>=?",
+  ).bind(state, Date.now() - CLI_LOGIN_TTL_MS).first();
   if (!row) return { status: "unknown" };
-  if (row.status !== "ready") return { status: "pending" };
+  if (row.status !== "ready") return { status: row.status };
   if ((await sha256hex(verifier)) !== row.verifier_hash) return { status: "denied" };
   await env.DB.prepare("DELETE FROM cli_logins WHERE state=?").bind(state).run();
   return { status: "ready", agentToken: row.agent_token, login: row.account_login };

@@ -79,11 +79,12 @@ CREATE INDEX IF NOT EXISTS idx_agent_tokens_account ON agent_tokens(account_id);
 CREATE TABLE IF NOT EXISTS cli_logins (
   state         TEXT PRIMARY KEY,   -- random, travels in the browser URL
   verifier_hash TEXT NOT NULL,      -- sha256(verifier); only the CLI holds the verifier
-  status        TEXT NOT NULL DEFAULT 'pending',  -- pending | ready
+  status        TEXT NOT NULL DEFAULT 'pending',  -- pending | ready | denied
   account_id    TEXT,
   account_login TEXT,
   agent_token   TEXT,               -- plaintext, handed to the CLI once then row deleted
-  created_at    INTEGER NOT NULL
+  created_at    INTEGER NOT NULL,
+  user_code     TEXT                -- shown in the terminal and on the page; NULL = CLI shows none
 );
 -- Separate client credentials; never accepted by agent-token authentication.
 CREATE TABLE IF NOT EXISTS app_logins (

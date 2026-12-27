@@ -1,7 +1,7 @@
 // HTTP adapter over the existing account-scoped peer WebSocket protocol.
 // Only constructed messages cross this boundary, never caller-supplied wire fields.
 export async function nodeRequest(env, machine, accountId, access, operation, body) {
-  const headers = { Upgrade: 'websocket', 'x-switchboard-account': accountId, 'x-switchboard-access': access.via };
+  const headers = { Upgrade: 'websocket', 'x-switchboard-account': accountId, 'x-switchboard-access': access.via, 'x-switchboard-peer': '1' };
   if (access.expiresAt != null) headers['x-switchboard-expires'] = String(access.expiresAt);
   const response = await env.CIRCUIT.get(env.CIRCUIT.idFromName('m:' + machine)).fetch(new Request(
     `https://switchboard.internal/ws?role=browser&machine=${encodeURIComponent(machine)}`, { headers }));

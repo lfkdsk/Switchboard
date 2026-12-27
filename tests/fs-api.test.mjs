@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, mkdir, symlink, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, mkdir, symlink, readFile, chmod } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -61,6 +61,25 @@ test('bounded filename glob plus substring/regex search, list limits and regex t
   assert.equal((await call('search',{regex:true,content:'['})).error,'invalid_regex');
   await writeFile(path.join(root,'evil'),'a'.repeat(200000)+'!');
   assert.equal((await call('search',{glob:'evil',content:'(a+)+$',regex:true},{timeout:150})).error,'fs_timeout');
+});
+test('search skips what it may not read instead of failing altogether', {skip:process.platform==='win32'||process.getuid?.()===0}, async t => {
+  const {root,call} = await fixture(t);
+  for (const dir of ['a','locked','z']) await mkdir(path.join(root,dir));
+  await writeFile(path.join(root,'a','one.txt'),'needle');
+  await writeFile(path.join(root,'z','two.txt'),'needle');
+  await writeFile(path.join(root,'z','private.txt'),'needle');
+  await chmod(path.join(root,'z','private.txt'),0o000);
+  await chmod(path.join(root,'locked'),0o000);
+  try {
+    const names = await call('search',{glob:'*.txt'});
+    assert.deepEqual(names.results?.map(r => path.basename(r.path)).sort(),['one.txt','private.txt','two.txt'],JSON.stringify(names));
+    assert.equal(names.truncated,true);
+    const content = await call('search',{glob:'*.txt',content:'needle'});
+    assert.deepEqual(content.results?.map(r => path.basename(r.path)).sort(),['one.txt','two.txt'],JSON.stringify(content));
+    assert.equal(content.truncated,true);
+    // Asking for the unreadable directory itself is still an error, not an empty answer.
+    assert.equal((await call('search',{path:'locked'})).error,'EACCES');
+  } finally { await chmod(path.join(root,'locked'),0o700); } // so the fixture can remove it
 });
 test('exec deadline kills the whole process group, including a SIGTERM-ignoring descendant', {skip:process.platform==='win32'}, async () => {
   const child = spawn('/bin/sh',['-c', "trap '' TERM; sleep 30 & wait"],{detached:true,stdio:['ignore','pipe','pipe']});

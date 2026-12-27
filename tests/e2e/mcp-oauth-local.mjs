@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -102,6 +103,18 @@ async function poll(label, fn, timeoutMs = 30000) {
     await new Promise(resolve => setTimeout(resolve, 200));
   }
   throw new Error(`${label} timed out${lastError ? `: ${lastError.message}` : ''}`);
+}
+
+// HTTP status of a WebSocket upgrade; 101 means it was accepted.
+function upgradeStatus(url, headers) {
+  return new Promise((resolve, reject) => {
+    const request = http.get(url, { headers: { ...headers, connection: 'Upgrade', upgrade: 'websocket',
+      'sec-websocket-version': '13', 'sec-websocket-key': randomBytes(16).toString('base64') }, timeout: 15000 });
+    request.on('upgrade', (response, socket) => { socket.destroy(); resolve(response.statusCode); });
+    request.on('response', response => { response.resume(); resolve(response.statusCode); });
+    request.on('error', reject);
+    request.on('timeout', () => request.destroy(new Error('upgrade timed out')));
+  });
 }
 
 async function checkedFetch(url, options, expectedStatus, label) {
@@ -239,11 +252,17 @@ async function main() {
     const match = cliProcess.output.match(/cli-login\?state=([a-f0-9]+)/);
     return match?.[1];
   }, 20000);
+  const loginPage = await (await checkedFetch(`${origin}/cli-login?state=${state}`, { headers: { cookie } }, 200, 'CLI login page')).text();
+  const shownCode = loginPage.match(/class="code">([0-9A-Z]{4}-[0-9A-Z]{4})</)?.[1];
+  assert.ok(shownCode && cliProcess.output.includes(shownCode), 'the page and the terminal show the same code');
+  const loginForm = form({ state, csrf: loginPage.match(/name="csrf" value="([^"]+)"/)?.[1], decision: 'allow' });
   await checkedFetch(`${origin}/cli/complete`, {
-    method: 'POST',
-    headers: { cookie, 'content-type': 'application/json' },
-    body: JSON.stringify({ state }),
+    method: 'POST', headers: { cookie, origin: 'https://other.example' }, body: loginForm,
+  }, 403, 'CLI authorization from another origin');
+  await checkedFetch(`${origin}/cli/complete`, {
+    method: 'POST', headers: { cookie, origin }, body: loginForm,
   }, 200, 'CLI authorization');
+  record('PASS CLI login: page and terminal codes match; another origin cannot approve it');
 
   const machine = await poll('throwaway CLI daemon registration', async () => {
     const response = await fetch(`${origin}/api/machines`, { headers: { cookie }, signal: AbortSignal.timeout(2000) });
@@ -252,6 +271,11 @@ async function main() {
     return data.machines?.find(item => item.online && item.peer);
   }, 30000);
   assert.ok(machine.machine_id, 'registered machine has an id');
+  for (const [from, status] of [[origin, 101], ['https://other.example', 403]]) {
+    assert.equal(await upgradeStatus(`${origin}/ws?role=browser&machine=${machine.machine_id}`, { cookie, origin: from }),
+      status, `terminal upgrade from ${from}`);
+  }
+  record('PASS terminal upgrade: accepted from the dashboard origin, refused from another');
   const config = JSON.parse(await readFile(path.join(homeDir, '.switchboard', 'config.json'), 'utf8'));
   assert.equal(config.machineId, machine.machine_id, 'real CLI config matches the registered daemon');
   assert.equal(typeof config.agentToken, 'string', 'real CLI received an account credential');

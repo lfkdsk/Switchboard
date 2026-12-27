@@ -1,4 +1,4 @@
-import { consentFormAction, json, getSession, sameOriginPost } from './auth.js';
+import { consentFormAction, isJson, json, getSession, sameOriginPost } from './auth.js';
 import { listReachableMachines, machineAccess } from './registry.js';
 import { nodeRequest } from './node-request.js';
 
@@ -11,7 +11,7 @@ export async function hash(value) {
 }
 const random = () => [...crypto.getRandomValues(new Uint8Array(32))].map(b => b.toString(16).padStart(2, '0')).join('');
 const fail = (code, status = 400) => { throw Object.assign(new Error(code), { status }); };
-const escape = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+export const escape = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const reply = (data, status = 200) => json(data, status, { 'cache-control': 'no-store' });
 async function body(request) {
   const reader = request.body?.getReader();
@@ -30,6 +30,18 @@ async function body(request) {
   try { const b = JSON.parse(text); if (!b || typeof b !== 'object' || Array.isArray(b)) fail('bad_json'); return b; }
   catch { fail('bad_json'); }
 }
+// The consent form is a handful of short fields.
+export async function form(request) {
+  const reader = request.body?.getReader(), chunks = [];
+  let size = 0;
+  while (reader) {
+    const { done, value } = await reader.read(); if (done) break;
+    size += value.byteLength;
+    if (size > 64 * 1024) { await reader.cancel(); fail('body_too_large', 413); }
+    chunks.push(value);
+  }
+  return new Response(new Blob(chunks), { headers: { 'content-type': request.headers.get('content-type') || '' } }).formData();
+}
 export async function clientToken(env, request) {
   const token = /^Bearer ([a-f0-9]{64})$/.exec(request.headers.get('authorization') || '')?.[1];
   if (!token) return null;
@@ -47,6 +59,10 @@ async function login(env, state) {
 }
 function sameOrigin(request) {
   if (!sameOriginPost(request)) fail('invalid_origin', 403);
+}
+function sameOriginJson(request) {
+  sameOrigin(request);
+  if (!isJson(request)) fail('invalid_content_type', 415);
 }
 export async function handleApp(request, env) {
   const url = new URL(request.url), p = url.pathname;
@@ -102,7 +118,7 @@ export async function handleApp(request, env) {
     if (!session) fail('not_signed_in', 401);
     if (p === '/app/complete' && request.method === 'POST') {
       sameOrigin(request);
-      const f = await request.formData(), row = await login(env, f.get('state'));
+      const f = await form(request), row = await login(env, f.get('state'));
       if (!row || row.status !== 'pending') fail('invalid_state');
       if (f.get('csrf') !== await hash((request.headers.get('cookie') || '') + row.state)) fail('invalid_csrf', 403);
       if (!['allow', 'deny'].includes(f.get('decision'))) fail('invalid_decision');
@@ -128,7 +144,7 @@ export async function handleApp(request, env) {
       return reply({ apps: results });
     }
     if (p === '/api/apps/manual' && request.method === 'POST') {
-      sameOrigin(request);
+      sameOriginJson(request);
       const b = await body(request), app = typeof b.app === 'string' ? b.app.trim() : '';
       const scopes = Array.isArray(b.scopes) ? [...new Set(b.scopes)] : [];
       const nodes = Array.isArray(b.nodes) ? [...new Set(b.nodes)] : [];
@@ -143,7 +159,7 @@ export async function handleApp(request, env) {
       return reply({ id, access_token: token, token_type: 'Bearer', expires_at: expiresAt, scopes, nodes });
     }
     if (p === '/api/apps/revoke' && request.method === 'POST') {
-      sameOrigin(request);
+      sameOriginJson(request);
       const b = await body(request);
       if (b.kind != null && !['app', 'oauth'].includes(b.kind)) fail('invalid_request');
       const now = Date.now();

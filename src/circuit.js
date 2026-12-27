@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import { activeGrantSnapshot, setMachineOffline, updateMachineStats } from "./registry.js";
+import { activeGrantSnapshot, machineAccess, setMachineOffline, updateMachineStats } from "./registry.js";
 import { browserMessage, daemonRoute, resetReplayRoutes } from "./replay-routing.js";
 import {
   ACCOUNT_SESSIONS_FEATURE,
@@ -44,20 +44,15 @@ export class Circuit extends DurableObject {
       const accountId = request.headers.get("x-switchboard-account");
       if (!accountId) return new Response("missing account\n", { status: 400 });
       this.notifyDaemonAccountEnded(accountId, "access-revoked");
-      let closed = 0;
-      for (const ws of this.ctx.getWebSockets("browser")) {
-        const a = ws.deserializeAttachment() || {};
-        if (a.accessVia !== "grant" || a.accountId !== accountId) continue;
-        // Persist the block before attempting the close handshake. Even if a
-        // client/runtime delays that handshake, no more frames pass either way.
-        a.blocked = "access-revoked";
-        ws.serializeAttachment(a);
-        this.safeSend(ws, JSON.stringify({ type: "_relay", event: a.blocked }));
-        try { ws.close(4003, "machine access revoked"); closed++; } catch {}
-      }
+      const closed = this.revokeBrowsers((a) => a.accessVia === "grant" && a.accountId === accountId);
       return new Response(JSON.stringify({ ok: true, closed }), {
         headers: { "content-type": "application/json" },
       });
+    }
+    if (url.pathname === "/__grant" && request.method === "POST") {
+      const expires = request.headers.get("x-switchboard-expires");
+      this.renewGrant(request.headers.get("x-switchboard-account"), expires == null ? null : Number(expires));
+      return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json" } });
     }
     const role = url.searchParams.get("role");
     const machineId = url.searchParams.get("machine") || null;
@@ -75,28 +70,47 @@ export class Circuit extends DurableObject {
     // either lands before the query and is absent, or runs after acceptance and
     // notifies the newly accepted daemon. It cannot be missed between the two.
     if (accountSessions) {
-      try {
-        activeGrants = await this.ctx.blockConcurrencyWhile(() => activeGrantSnapshot(
-          this.env, machineId, request.headers.get("x-switchboard-account"), Date.now(),
-        ));
-      } catch {
+      // Catch inside the block: a rejection that escapes blockConcurrencyWhile
+      // makes the runtime reset the object and drop every socket on it.
+      const snapshot = await this.ctx.blockConcurrencyWhile(() => activeGrantSnapshot(
+        this.env, machineId, request.headers.get("x-switchboard-account"), Date.now(),
+      ).then((grants) => ({ grants }), (error) => ({ error })));
+      if (snapshot.error) {
         return new Response(
           "Could not build a complete active-grant snapshot; the existing daemon was left running.\n",
           { status: 503 },
         );
       }
+      activeGrants = snapshot.grants;
       if (!activeGrants) return new Response("machine ownership changed\n", { status: 403 });
     }
 
-    if (role === "browser" && request.headers.get("x-switchboard-access") === "grant") {
+    const accessVia = request.headers.get("x-switchboard-access");
+    let admitted = null;
+    if (role === "browser" && (machineId || accessVia === "grant")) {
       const daemon = this.liveDaemon();
-      if (daemon && !this.daemonAttachment(daemon).accountSessions) {
+      if (accessVia === "grant" && daemon && !this.daemonAttachment(daemon).accountSessions) {
         return new Response(
           "This shared machine is running an older Switchboard daemon. " +
             "Ask its owner to upgrade and restart the daemon before using this grant.\n",
           { status: 426 },
         );
       }
+      // The Worker checked this access before the request got here. Read it
+      // again under the same block as the daemon snapshot, so a revoke or a
+      // change of owner in between is either seen now or delivered to the
+      // accepted socket.
+      const current = await this.ctx.blockConcurrencyWhile(() => machineAccess(
+        this.env, machineId, request.headers.get("x-switchboard-account"),
+      ).then((access) => ({ access }), (error) => ({ error })));
+      if (current.error) return new Response("could not verify machine access; retry shortly\n", { status: 503 });
+      if (current.access?.via !== accessVia) return new Response("you don't have access to this machine\n", { status: 403 });
+      // The peer answer and the deadline in the headers are as old as the
+      // Worker's check; a daemon restart or a new share code may have moved them.
+      if (request.headers.get("x-switchboard-peer") === "1" && !current.access.peer) {
+        return new Response("that machine does not accept peer connections\n", { status: 403 });
+      }
+      admitted = current.access;
     }
 
     if (role === "daemon") {
@@ -112,18 +126,29 @@ export class Circuit extends DurableObject {
       for (const s of this.ctx.getWebSockets("daemon")) {
         try { s.close(4001, "replaced by a newer daemon"); } catch {}
       }
+      // A machine id outlives its owner: delete the machine, sign the host in
+      // as someone else, and the previous owner's open tab is still on this
+      // circuit with access checked against the old row.
+      if (machineId) {
+        const ownerId = request.headers.get("x-switchboard-account");
+        this.revokeBrowsers((a) => a.accessVia === "owner" && a.accountId !== ownerId);
+        // Peer access is the host's choice, restated on every connect. Sockets
+        // admitted under the previous answer do not get to keep it.
+        if (url.searchParams.get("peer") !== "1") this.revokeBrowsers((a) => a.peer);
+      }
     }
 
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server, [role]);
     const expiresRaw = request.headers.get("x-switchboard-expires");
-    const expiresAt = expiresRaw == null ? null : Number(expiresRaw);
+    const expiresAt = admitted ? admitted.expiresAt : expiresRaw == null ? null : Number(expiresRaw);
     server.serializeAttachment({
       role,
       machineId,
       clientId: role === "browser" ? crypto.randomUUID() : null,
       accountId: request.headers.get("x-switchboard-account") || null,
       accessVia: request.headers.get("x-switchboard-access") || null,
+      peer: request.headers.get("x-switchboard-peer") === "1",
       expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
       accountSessions,
       protocolNonce,
@@ -170,6 +195,8 @@ export class Circuit extends DurableObject {
   forward(ws, message) {
     const att = ws.deserializeAttachment() || {};
     if (att.role === "daemon") {
+      // A replaced daemon can keep sending until its close handshake finishes.
+      if (ws.readyState !== WS_OPEN) return;
       if (att.accountSessions) {
         const scoped = routeDaemonMessage(message);
         if (!scoped) return;
@@ -243,11 +270,14 @@ export class Circuit extends DurableObject {
     }
   }
 
-  webSocketError(ws, error) {
+  async webSocketError(ws, error) {
     const att = ws.deserializeAttachment() || {};
     console.error("[circuit] socket error", {
       role: att.role || null, machine: att.machineId || null, error: error?.message || String(error),
     });
+    // A protocol error or oversized frame ends the socket without a
+    // webSocketClose, so the departure has to be handled here.
+    await this.webSocketClose(ws, 1011, "socket error");
   }
 
   liveDaemon() {
@@ -256,6 +286,32 @@ export class Circuit extends DurableObject {
 
   daemonAttachment(socket) {
     return socket?.deserializeAttachment() || {};
+  }
+
+  revokeBrowsers(matches) {
+    let closed = 0;
+    for (const ws of this.ctx.getWebSockets("browser")) {
+      const a = ws.deserializeAttachment() || {};
+      if (!matches(a)) continue;
+      // Persist the block before attempting the close handshake. Even if a
+      // client/runtime delays that handshake, no more frames pass either way.
+      a.blocked = "access-revoked";
+      ws.serializeAttachment(a);
+      this.safeSend(ws, JSON.stringify({ type: "_relay", event: a.blocked }));
+      try { ws.close(4003, "machine access revoked"); closed++; } catch {}
+    }
+    return closed;
+  }
+
+  renewGrant(accountId, expiresAt) {
+    const scoped = this.daemonAttachment(this.liveDaemon()).accountSessions;
+    for (const ws of this.ctx.getWebSockets("browser")) {
+      const a = ws.deserializeAttachment() || {};
+      if (a.accessVia !== "grant" || a.accountId !== accountId || a.blocked) continue;
+      a.expiresAt = expiresAt;
+      ws.serializeAttachment(a);
+      if (scoped) this.notifyDaemonPeer(ws, true); // the daemon keeps its own deadline
+    }
   }
 
   notifyDaemonAccountEnded(accountId, event) {

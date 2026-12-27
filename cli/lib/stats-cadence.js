@@ -44,7 +44,11 @@ function createStatsCadence({ fastMs = 2000, idleMs = 20000, graceMs = 60000 } =
       const interval = this.fast(now) ? fastMs : idleMs;
       // 250ms tolerance: setInterval drift must not stretch a 10-tick cadence
       // into an 11-tick one.
-      if (!force && now - lastSentAt < interval - 250) return false;
+      // A clock that was set back makes the last send look like the future;
+      // waiting for it to come round again would report nothing for the whole
+      // correction, and the relay marks a silent machine offline.
+      const elapsed = now - lastSentAt;
+      if (!force && elapsed >= 0 && elapsed < interval - 250) return false;
       lastSentAt = now;
       return true;
     },
