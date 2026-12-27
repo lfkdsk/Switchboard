@@ -148,3 +148,32 @@ test("history with unterminated OSC sequences does not freeze the page", () => w
   await page.waitForFunction(() => /lines/.test(document.querySelector("#historyStatus").textContent), null, { timeout: 5000 });
   assert.ok(Date.now() - started < 3000);
 }));
+
+const historyHost = (delayMs = 0) => (m, reply) => {
+  const size = 200 * 1024;
+  if (m.type === "sess-list") { reply({ type: "sess-list", id: m.id, sessions: [{ sid: "A", from: 0, off: size }, { sid: "B", from: 0, off: size }] }); return true; }
+  if (m.type !== "sess-read") return false;
+  const len = Math.min(m.len, size - m.from), line = `${m.sid}-line\n`;
+  setTimeout(() => reply({ type: "sess-chunk", id: m.id, sid: m.sid, off: m.from, next: m.from + len,
+    data: Buffer.from(line.repeat(Math.ceil(len / line.length)).slice(0, len)).toString("base64") }), delayMs);
+  return true;
+};
+async function historyPage(host, open) {
+  host.sessions.set("A", { startedAt: 1, offset: 0 }); host.sessions.set("B", { startedAt: 2, offset: 0 });
+  const page = await open(); await connected(page);
+  await until(async () => (await tabs(page)) === 2, "two tabs");
+  return page;
+}
+
+test("reopening history on another tab does not mix two shells", () => withHost({ onMessage: historyHost(200) }, async (host, open) => {
+  const page = await historyPage(host, open);
+  await page.click("#btnHistory");
+  await until(() => host.of("sess-read").length === 1, "first page of A");
+  await page.click("#historyClose");
+  await page.locator("#tabbar .tab").nth(1).click();
+  await page.click("#btnHistory");
+  await page.waitForFunction(() => /lines/.test(document.querySelector("#historyStatus").textContent));
+  await delay(1200);
+  const count = async (q) => { await page.fill("#historySearch", q); return Number((await page.textContent("#historyStatus")).match(/(\d+) matches/)[1]); };
+  assert.equal(await count("A-line"), 0); assert.ok(await count("B-line") > 1000);
+}));

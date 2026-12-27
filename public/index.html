@@ -856,8 +856,7 @@
     const uploads = new Map(), downloads = new Map();
     const historyRequests = new Map();
     const historyView = {
-      sid: null, from: 0, end: 0, loading: false, lines: [], matches: [], match: -1,
-      decoder: new TextDecoder(), pending: "",
+      sid: null, from: 0, end: 0, loading: false, load: 0, lines: [], matches: [], match: -1,
     };
 
     function wsUrl() {
@@ -1078,31 +1077,33 @@
       } catch (error) { $("historyStatus").textContent = error.message; }
     }
     async function loadHistoryRange(from, end) {
-      if (historyView.loading) return;
-      historyView.loading = true; historyView.pending = ""; historyView.lines = [];
+      const load = ++historyView.load, sid = historyView.sid; // a newer load supersedes this one
+      const decoder = new TextDecoder(), lines = [];
+      let pending = "";
+      historyView.loading = true;
       $("historyStatus").textContent = "Loading history…";
       let cursor = from;
       try {
         while (cursor < end) {
-          const result = await historyRequest({ type: "sess-read", sid: historyView.sid,
+          const result = await historyRequest({ type: "sess-read", sid,
             from: cursor, len: Math.min(64 * 1024, end - cursor) });
+          if (load !== historyView.load) return;
           if (result.type === "sess-error") throw new Error(result.message || "History read failed");
           const bytes = b64ToBytes(result.data || "");
           const folded = foldHistoryAlt(bytes, Number(result.off) || cursor, result.alternateScreens);
-          const text = historyView.decoder.decode(folded, { stream: true });
-          historyView.pending += text;
-          const parts = historyView.pending.split("\n");
-          historyView.pending = parts.pop(); historyView.lines.push(...parts);
+          pending += decoder.decode(folded, { stream: true });
+          const parts = pending.split("\n");
+          pending = parts.pop(); for (const part of parts) lines.push(part);
           const next = Number(result.next);
           if (!bytes.length || !Number.isSafeInteger(next) || next <= cursor) break;
           cursor = next;
         }
-        historyView.pending += historyView.decoder.decode();
-        const clean = stripHistoryAnsi(historyView.lines.join("\n") + "\n" + historyView.pending);
+        pending += decoder.decode();
+        const clean = stripHistoryAnsi(lines.join("\n") + "\n" + pending);
         historyView.lines = clean.split("\n"); historyView.from = from;
         updateHistorySearch(); renderHistoryRows();
-      } catch (error) { $("historyStatus").textContent = error.message; }
-      finally { historyView.loading = false; }
+      } catch (error) { if (load === historyView.load) $("historyStatus").textContent = error.message; }
+      finally { if (load === historyView.load) historyView.loading = false; }
     }
     function updateHistorySearch() {
       const query = $("historySearch").value.toLowerCase();
@@ -1145,7 +1146,7 @@
     }
     $("btnHistory").onclick = openHistory;
     $("historyClose").onclick = () => { $("historyPanel").hidden = true; };
-    $("historyOlder").onclick = () => loadHistoryRange(Math.max(historyView.first, historyView.from - 256 * 1024), historyView.end);
+    $("historyOlder").onclick = () => { if (!historyView.loading) loadHistoryRange(Math.max(historyView.first, historyView.from - 256 * 1024), historyView.end); };
     $("historySearch").oninput = () => { updateHistorySearch(); renderHistoryRows(); };
     $("historyPrev").onclick = () => moveHistoryMatch(-1);
     $("historyNext").onclick = () => moveHistoryMatch(1);
