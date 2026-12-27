@@ -37,6 +37,9 @@ const PROGRESS_MIN_BYTES = 1024 * 1024;
 const WS_OPEN = 1;
 const LINK_CHECK_MS = 10000;
 const LINK_MAX_UNANSWERED = 3;
+// Same deadline the daemon gives its own dial: a TCP connection that opens but
+// never completes the upgrade has no other limit.
+const HANDSHAKE_TIMEOUT_MS = 15000;
 
 // ---- talking to the relay ------------------------------------------------
 async function fetchNodes(ctx) {
@@ -113,7 +116,10 @@ function peerSocket(ctx, machineId, onFailure) {
   const url = ctx.server.replace(/^http/, "ws") + "/ws?role=browser&machine=" + encodeURIComponent(machineId);
   const Socket = ctx.WebSocket || require("ws");
   const delays = ctx.handshakeRetryDelays || HANDSHAKE_RETRY_DELAYS_MS;
-  return new PeerSocket(() => new Socket(url, { headers: { "x-switchboard-agent": ctx.agentToken } }), {
+  return new PeerSocket(() => new Socket(url, {
+    headers: { "x-switchboard-agent": ctx.agentToken },
+    handshakeTimeout: ctx.handshakeTimeoutMs || HANDSHAKE_TIMEOUT_MS,
+  }), {
     delays, onFailure, notify: ctx.notify || ((line) => console.error(line)),
   });
 }

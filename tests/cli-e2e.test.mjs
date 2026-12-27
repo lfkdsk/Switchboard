@@ -306,3 +306,21 @@ test("exec says why when its connection to the relay fails", async (t) => {
   assert.equal(r.code, 255);
   assert.match(r.stderr, /Connection failed/);
 });
+
+test("a relay that never completes the handshake does not hang the client", async (t) => {
+  const f = await cliRelay(t);
+  const held = [];
+  f.state.acceptClient = (socket) => { held.push(socket); return new Promise(() => {}); }; // connected, then silence
+  const fast = { handshakeTimeoutMs: 300 };
+  const source = path.join(f.base, "src");
+  fs.writeFileSync(source, "x");
+  const clients = [
+    f.peer("cmdExec", { target: "test", command: "echo hi" }, fast),
+    f.peer("cmdCopy", { source, destination: "test:x" }, fast),
+    f.peer("cmdJobs", { target: "test" }, fast),
+  ];
+  const results = await Promise.all(clients.map((c) => Promise.race([c.done, delay(4000).then(() => null)])));
+  for (const socket of held) socket.destroy();
+  assert.deepEqual(results.map((r) => r?.code ?? "still waiting"), [255, 1, 1]);
+  for (const r of results) assert.match(r.stderr, /handshake has timed out/);
+});
