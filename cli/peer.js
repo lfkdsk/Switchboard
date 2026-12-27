@@ -353,7 +353,13 @@ async function cmdExec(ctx, opts) {
         login: !!opts.login, shell: opts.shell || null, detach: !!opts.detach,
       });
       if (piped && !opts.detach) {
-        process.stdin.on("data", (d) => send({ type: "exec-stdin", id, data: d.toString("base64") }));
+        process.stdin.on("data", (d) => {
+          send({ type: "exec-stdin", id, data: d.toString("base64") });
+          // A disk reads faster than a link sends; don't hold the whole input here.
+          if (ws.bufferedAmount < 1024 * 1024) return;
+          process.stdin.pause();
+          socketDrain(ws).then(() => { if (!finished) process.stdin.resume(); }, () => {});
+        });
         process.stdin.on("end", () => send({ type: "exec-stdin-end", id }));
       }
     };

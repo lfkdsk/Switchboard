@@ -194,3 +194,16 @@ test("a browser upload cut off by the relay link leaves no truncated file", asyn
   assert.equal(fs.existsSync(file), false, "a truncated photo.jpg was left behind");
   ws.terminate();
 });
+
+test("exec does not pile piped stdin up in memory", async (t) => {
+  const f = await cliRelay(t);
+  const child = f.exec(["sleep 3"], null);
+  const chunk = Buffer.alloc(1024 * 1024);
+  let sent = 0;
+  (function feed() { while (child.stdin.writable && sent < 600) { sent++; if (!child.stdin.write(chunk)) { child.stdin.once("drain", feed); return; } } })();
+  await until(() => f.clients.size, "client");
+  for (const ws of f.clients.keys()) ws._socket.pause(); // a slow link
+  await delay(1500);
+  child.kill("SIGKILL");
+  assert.ok(sent < 30, `client buffered ${sent} MiB for a link that was not moving`);
+});
