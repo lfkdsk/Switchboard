@@ -118,3 +118,17 @@ test('a share code redeemed while its machine is being deleted leaves no grant b
   assert.equal(fromBrowser(next, 'exec').length, 0);
   assert.equal(guest.status, 403);
 });
+
+test("a previous owner's upgrade still in flight cannot land on the next owner's daemon", { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t, { circuitDelayMs: 800 });
+  (await relay.daemon('alice')).ws.close();
+  await until(async () => (await relay.db.prepare('SELECT online FROM machines').first()).online === 0, 'offline');
+  const dialing = relay.browser('alice'); // passes the Worker's check as the owner
+  await delay(150);
+  assert.equal((await relay.post('/api/machines/delete', { machine_id: 'node' }, 'alice')).status, 200);
+  const second = await relay.daemon('bob');
+  const tab = await dialing;
+  if (tab.ws) await tryExec(tab);
+  assert.equal(fromBrowser(second, 'exec').length, 0);
+  assert.equal(tab.status, 403);
+});

@@ -85,23 +85,25 @@ export class Circuit extends DurableObject {
       if (!activeGrants) return new Response("machine ownership changed\n", { status: 403 });
     }
 
-    if (role === "browser" && request.headers.get("x-switchboard-access") === "grant") {
+    const accessVia = request.headers.get("x-switchboard-access");
+    if (role === "browser" && (machineId || accessVia === "grant")) {
       const daemon = this.liveDaemon();
-      if (daemon && !this.daemonAttachment(daemon).accountSessions) {
+      if (accessVia === "grant" && daemon && !this.daemonAttachment(daemon).accountSessions) {
         return new Response(
           "This shared machine is running an older Switchboard daemon. " +
             "Ask its owner to upgrade and restart the daemon before using this grant.\n",
           { status: 426 },
         );
       }
-      // The Worker checked this grant before the request got here. Read it
-      // again under the same block as the daemon snapshot, so a revoke in
-      // between is either seen now or delivered to the accepted socket.
+      // The Worker checked this access before the request got here. Read it
+      // again under the same block as the daemon snapshot, so a revoke or a
+      // change of owner in between is either seen now or delivered to the
+      // accepted socket.
       const current = await this.ctx.blockConcurrencyWhile(() => machineAccess(
         this.env, machineId, request.headers.get("x-switchboard-account"),
       ).then((access) => ({ access }), (error) => ({ error })));
       if (current.error) return new Response("could not verify machine access; retry shortly\n", { status: 503 });
-      if (!current.access) return new Response("you don't have access to this machine\n", { status: 403 });
+      if (current.access?.via !== accessVia) return new Response("you don't have access to this machine\n", { status: 403 });
     }
 
     if (role === "daemon") {
