@@ -1172,8 +1172,14 @@
     function dropSocket(sock) {
       if (!sock) return;
       sock.onopen = sock.onmessage = sock.onclose = sock.onerror = null;
-      failHistoryRequests("disconnected");
+      failHistoryRequests("disconnected"); failTransfers("disconnected");
       try { sock.close(); } catch {}
+    }
+    // The daemon abandons transfers with the link, so none of these can finish.
+    function failTransfers(reason) {
+      for (const up of uploads.values()) { up.resolveReady(); toast(`Upload failed: ${up.name} — ${reason}`, "err"); }
+      for (const d of downloads.values()) toast(`Download failed: ${d.name} — ${reason}`, "err");
+      uploads.clear(); downloads.clear();
     }
     function connect() {
       // The relay fans daemon output out to *every* browser socket on the
@@ -1201,7 +1207,7 @@
         startPing();
       };
       sock.onmessage = (ev) => { if (!current()) return; heardSincePing = true; if (typeof ev.data === "string") handleJson(ev.data); else handleBinary(ev.data); };
-      sock.onclose = () => { if (!current()) return; stopPing(); failHistoryRequests("disconnected"); if (manualClose) return;
+      sock.onclose = () => { if (!current()) return; stopPing(); failHistoryRequests("disconnected"); failTransfers("disconnected"); if (manualClose) return;
         const legacyHint = conn?.shared && daemonFeatures == null;
         setConn("off", legacyHint
           ? "shared host unavailable — ask the owner to upgrade its daemon"
@@ -1330,6 +1336,7 @@
           } else {
             const initialDaemonState = awaitingInitialDaemonState;
             awaitingInitialDaemonState = false;
+            if (!initialDaemonState) failTransfers("host disconnected");
             if (m.event === "daemon-online" && !initialDaemonState) {
               closedSids.clear();
               for (const sh of shells.values()) sh.opened = false;
@@ -1345,7 +1352,7 @@
         case "dl-error": downloads.delete(m.id); toast("Download failed: " + m.message, "err"); break;
         case "ul-ready": uploads.get(m.id)?.resolveReady?.(); break;
         case "ul-done": uploads.delete(m.id); toast("Uploaded " + m.name, "ok"); break;
-        case "ul-error": uploads.delete(m.id); toast("Upload failed: " + m.message, "err"); break;
+        case "ul-error": uploads.get(m.id)?.resolveReady(); uploads.delete(m.id); toast("Upload failed: " + m.message, "err"); break;
       }
     }
     function updateStats(s) {
@@ -1364,8 +1371,10 @@
       const id = crypto.randomUUID();
       const ready = new Promise((res) => uploads.set(id, { name: file.name, resolveReady: res }));
       sendJson({ type: "ul-open", id, sid: activeSid, name: file.name }); await ready;
+      if (!uploads.has(id)) return; // refused, or the link went away
       const CHUNK = 64 * 1024;
-      for (let off = 0; off < file.size; off += CHUNK) { const slice = new Uint8Array(await file.slice(off, off + CHUNK).arrayBuffer()); sendJson({ type: "ul-chunk", id, data: bytesToB64(slice) }); await drain(); }
+      for (let off = 0; off < file.size; off += CHUNK) { const slice = new Uint8Array(await file.slice(off, off + CHUNK).arrayBuffer()); if (!uploads.has(id)) return; sendJson({ type: "ul-chunk", id, data: bytesToB64(slice) }); await drain(); }
+      if (!uploads.has(id)) return;
       sendJson({ type: "ul-end", id });
     }
     function drain() { return new Promise((res) => { const c = () => { if (!ws || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount < 1 << 20) res(); else setTimeout(c, 20); }; c(); }); }

@@ -80,3 +80,20 @@ test("a link that goes silent is reconnected instead of shown as connected", () 
   await page.clock.runFor(16000); await page.clock.runFor(16000);
   await until(() => host.sockets.some((s) => s !== stalled), "a replacement connection");
 }));
+
+test("a transfer cut off by a disconnect is reported", () => withHost({
+  onMessage: (m, reply) => { if (m.type === "ul-open") { reply({ type: "ul-ready", id: m.id }); return true; } },
+}, async (host, open) => {
+  const page = await open(); await connected(page);
+  await until(() => host.sessions.size === 1, "shell");
+  await page.evaluate(() => { globalThis.__toasts = []; new MutationObserver((r) => { for (const x of r) for (const n of x.addedNodes) __toasts.push(n.textContent); }).observe(document.querySelector("#toasts"), { childList: true }); });
+  page.on("dialog", (d) => d.accept("/big"));
+  await page.click("#btnDownload");
+  await until(() => host.of("dl-open").length, "download request");
+  await page.setInputFiles("#fileInput", { name: "a.bin", mimeType: "application/octet-stream", buffer: Buffer.alloc(200000) });
+  await until(() => host.of("ul-end").length, "upload sent"); // ul-done never comes
+  host.dropLink();
+  await delay(500);
+  const toasts = (await page.evaluate(() => __toasts)).join("|");
+  assert.match(toasts, /Upload failed/); assert.match(toasts, /Download failed/);
+}));
