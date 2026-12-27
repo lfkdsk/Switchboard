@@ -207,3 +207,10 @@ test("exec does not pile piped stdin up in memory", async (t) => {
   child.kill("SIGKILL");
   assert.ok(sent < 30, `client buffered ${sent} MiB for a link that was not moving`);
 });
+
+test("a very long --timeout does not fire at once", async (t) => {
+  const f = await cliRelay(t);
+  const r = await f.exec(["--timeout", "3000000", "sleep 0.5; echo done"]).done;
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.stdout.toString(), "done\n");
+});

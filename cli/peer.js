@@ -337,7 +337,7 @@ async function cmdExec(ctx, opts) {
       finish(124, `\nTimed out after ${opts.timeout}s.` + (guiBlocked
         ? "\nhint: target may be blocked on a GUI permission dialog (UserNotificationCenter is running)"
         : ""));
-    }, opts.timeout * 1000)
+    }, Math.min(opts.timeout * 1000, 0x7fffffff)) // Node fires a longer timer at once
     : null;
 
   ws.on("open", () => {
