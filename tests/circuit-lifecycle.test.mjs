@@ -52,3 +52,20 @@ test('a daemon socket that errors takes the machine offline', { timeout: 30000 }
   const late = await relay.browser('owner');
   await until(() => relayEvents(late, 'daemon-offline').length, 'a later browser to be told the daemon is offline');
 });
+
+test('frames from a replaced daemon no longer reach browsers', { timeout: 30000 }, async (t) => {
+  const relay = await startRelay(t);
+  // A raw socket ignores the relay's close frame, as a hung or in-flight daemon does.
+  const old = await rawSocket(relay, t, 'role=daemon&machine=node&peer=1&protocol=account-sessions-v1&protocol-nonce=' + NONCE,
+    `x-switchboard-agent: ${await relay.agentToken('owner')}`);
+  const browser = await relay.browser('owner');
+  const route = { kind: 'account', accountId: 'owner' };
+  old.sendText(JSON.stringify(scoped(route, { type: 'before' })));
+  await until(() => browser.messages.some((m) => m.type === 'before'), 'the raw daemon to be wired up');
+  const fresh = await relay.daemon('owner');
+  old.sendText(JSON.stringify(scoped(route, { type: 'stale' })));
+  await delay(150);
+  fresh.send(scoped(route, { type: 'fresh' }));
+  await until(() => browser.messages.some((m) => m.type === 'fresh'), 'the live daemon');
+  assert.equal(browser.messages.some((m) => m.type === 'stale'), false);
+});

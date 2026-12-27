@@ -186,6 +186,8 @@ export class Circuit extends DurableObject {
   forward(ws, message) {
     const att = ws.deserializeAttachment() || {};
     if (att.role === "daemon") {
+      // A replaced daemon can keep sending until its close handshake finishes.
+      if (ws.readyState !== WS_OPEN) return;
       if (att.accountSessions) {
         const scoped = routeDaemonMessage(message);
         if (!scoped) return;
