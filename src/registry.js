@@ -16,13 +16,6 @@ function randHex(n = 32) {
 }
 
 // ---- agent tokens --------------------------------------------------------
-export async function mintAgentToken(env, account) {
-  const token = randHex(32);
-  await env.DB.prepare(
-    "INSERT INTO agent_tokens (token_hash, account_id, account_login, created_at) VALUES (?,?,?,?)",
-  ).bind(await sha256hex(token), account.id, account.login, Date.now()).run();
-  return token;
-}
 export async function verifyAgentToken(env, token) {
   if (!token) return null;
   const hash = await sha256hex(token);
@@ -369,13 +362,22 @@ export async function cliStart(env, state, verifierHash) {
 }
 // Called by the signed-in browser page; mints the agent token for `state`.
 export async function cliComplete(env, state, account) {
-  const row = await env.DB.prepare("SELECT state FROM cli_logins WHERE state=?").bind(state).first();
+  const row = await env.DB.prepare("SELECT status, account_id FROM cli_logins WHERE state=?").bind(state).first();
   if (!row) return false;
-  const agentToken = await mintAgentToken(env, account);
-  await env.DB.prepare(
-    "UPDATE cli_logins SET status='ready', account_id=?, account_login=?, agent_token=? WHERE state=?",
-  ).bind(account.id, account.login, agentToken, state).run();
-  return true;
+  // Reloading the page is harmless, but a second account must not take over a
+  // login that is waiting to be collected.
+  if (row.status !== "pending") return row.account_id === account.id;
+  const agentToken = randHex(32);
+  const results = await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE cli_logins SET status='ready', account_id=?, account_login=?, agent_token=? WHERE state=? AND status='pending'",
+    ).bind(account.id, account.login, agentToken, state),
+    env.DB.prepare(
+      `INSERT INTO agent_tokens (token_hash, account_id, account_login, created_at)
+       SELECT ?,?,?,? FROM cli_logins WHERE state=? AND agent_token=?`,
+    ).bind(await sha256hex(agentToken), account.id, account.login, Date.now(), state, agentToken),
+  ]);
+  return changed(results[0]) === 1;
 }
 // Called by the CLI; returns the agent token exactly once, gated by the verifier.
 export async function cliPoll(env, state, verifier) {
