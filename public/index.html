@@ -1318,7 +1318,8 @@
         case "sessions": syncSessions(m.list || []); break;
         case "reset": {
           const sh = shells.get(m.sid);
-          if (sh) { sh.term.reset(); sh.rendered = false; sh.overflow = false; }
+          // RIS, not term.reset(): it must land after output xterm has yet to parse.
+          if (sh) { sh.term.write("\x1bc"); sh.rendered = false; sh.overflow = false; }
           break;
         }
         case "session-replay": beginReplay(m); break;

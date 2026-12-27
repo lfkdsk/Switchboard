@@ -16,6 +16,11 @@ async function withHost(options, run) {
     await run(host, page);
   } finally { await host.close(); }
 }
+// Browsers run a hidden tab's timers at 1 Hz, and xterm parses on timers.
+const hideTab = (page) => page.evaluate(() => {
+  const real = globalThis.setTimeout; globalThis.__hidden = true;
+  globalThis.setTimeout = (fn, ms, ...args) => real(fn, globalThis.__hidden ? Math.max(1000, ms || 0) : ms, ...args);
+});
 const signedIn = (machines) => ({
   "/auth/me": () => ({ id: "1", login: "me" }),
   "/api/machines": () => ({ machines: machines() }),
@@ -101,11 +106,7 @@ test("a transfer cut off by a disconnect is reported", () => withHost({
 test("an output flood in a background tab recovers through a snapshot", () => withHost({}, async (host, open) => {
   const page = await open(); await connected(page);
   await until(() => host.sessions.size === 1, "shell"); await delay(200);
-  // Browsers run a hidden tab's timers at 1 Hz, and xterm parses on timers.
-  await page.evaluate(() => {
-    const real = globalThis.setTimeout; globalThis.__hidden = true;
-    globalThis.setTimeout = (fn, ms, ...args) => real(fn, globalThis.__hidden ? Math.max(1000, ms || 0) : ms, ...args);
-  });
+  await hideTab(page);
   const [sid] = host.sessions.keys(), opens = host.of("open").length;
   const chunk = Buffer.alloc(1 << 20, "0123456789abcde\n");
   for (let i = 0; i < 70; i++) host.output(sid, chunk);
@@ -115,4 +116,18 @@ test("an output flood in a background tab recovers through a snapshot", () => wi
   await until(() => host.of("open").slice(opens).some((m) => m.snapshot), "a snapshot request", 20000);
   host.output(sid, "AFTER");
   await until(async () => (await screen(page)) === "AFTER", "output after the resync");
+}));
+
+test("output queued before a reset does not survive into the snapshot", () => withHost({}, async (host, open) => {
+  const page = await open(); await connected(page);
+  await until(() => host.sessions.size === 1, "shell"); await delay(200);
+  const [sid] = host.sessions.keys();
+  await hideTab(page); // keeps the live output queued when the reset arrives
+  const live = "OLD\r\n".repeat(200), snapshot = "SNAPSHOT";
+  host.output(sid, live);
+  host.send({ type: "reset", sid, offset: live.length });
+  host.send({ type: "session-replay", sid, mode: "snapshot", from: 0, to: live.length, bytes: snapshot.length });
+  host.output(sid, snapshot);
+  await until(async () => (await screen(page)).includes("SNAPSHOT"), "snapshot"); await delay(200);
+  assert.equal(await screen(page), "SNAPSHOT");
 }));
