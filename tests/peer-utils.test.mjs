@@ -5,7 +5,7 @@ import { EventEmitter } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import peer from "../cli/peer.js";
 import utils from "../cli/lib/peer-utils.js";
 
@@ -487,4 +487,16 @@ test("nodes prints no control characters from a machine's self-chosen name", asy
   await peer.cmdNodes(ctx, { json: false });
   assert.doesNotMatch(lines.join("\n").replace(/\n/g, " "), /[\x00-\x1f\x7f-\x9f]/);
   assert.match(lines.join("\n"), /shared by @mallory/);
+});
+
+test("exec exits when its command ends while stdin is held back by a slow link", async () => {
+  // The caller keeps the pipe open and idle, as a harness does.
+  const child = spawn(process.execPath, [path.resolve("tests/fixtures/peer-exec-stalled.cjs")], { stdio: ["pipe", "ignore", "inherit"] });
+  child.stdin.write("x");
+  const code = await Promise.race([
+    new Promise((resolve) => child.on("close", resolve)),
+    new Promise((resolve) => setTimeout(() => resolve("still running"), 3000)),
+  ]);
+  child.kill("SIGKILL");
+  assert.equal(code, 0);
 });

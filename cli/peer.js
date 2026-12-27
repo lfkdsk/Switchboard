@@ -336,7 +336,10 @@ async function cmdExec(ctx, opts) {
     // here would truncate whatever stdout has not yet flushed to a pipe.
     process.exitCode = code;
     clearTimeout(timer);
-    try { process.stdin.pause(); } catch {}
+    // pause() alone is not enough once the stdin handler below has paused the
+    // stream from inside its own "data" event: Node goes on reading the pipe,
+    // and an open, idle one would keep this process alive.
+    try { process.stdin.pause(); process.stdin.unref?.(); } catch {}
     hangUp(ws);
   };
 
