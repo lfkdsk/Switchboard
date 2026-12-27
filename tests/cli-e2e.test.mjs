@@ -334,3 +334,24 @@ test("shell detaches on Ctrl-] when its input is a pipe", async (t) => {
   assert.equal(r?.code, 0, "still attached");
   assert.match(r.stdout.toString(), /\[detached\]/);
 });
+
+test("an absurd terminal size does not freeze the shell", async (t) => {
+  const f = await cliRelay(t);
+  const ws = await f.raw();
+  let output = "";
+  ws.on("message", (d, binary) => { if (binary) output += d.subarray(1 + d[0]).toString(); });
+  const sid = "huge-terminal";
+  ws.send(JSON.stringify({ type: "open", sid, cols: 80, rows: 24 }));
+  const started = await until(() => /shell started \(pid (\d+), holder (\d+)\)/.exec(f.log()), "shell");
+  let answered = false;
+  try {
+    ws.send(JSON.stringify({ type: "resize", sid, cols: 1e9, rows: 1e9 }));
+    await delay(300);
+    ws.send(Buffer.concat([Buffer.from([sid.length]), Buffer.from(sid), Buffer.from("echo alive-$((40+2))\n")]));
+    answered = await until(() => output.includes("alive-42"), "the shell to answer", 5000).catch(() => false);
+    assert.ok(answered, "the shell stopped answering after the resize");
+  } finally {
+    // A frozen holder ignores everything but SIGKILL; do not leave it spinning.
+    if (!answered) for (const pid of started.slice(1)) try { process.kill(Number(pid), "SIGKILL"); } catch {}
+  }
+});

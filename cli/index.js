@@ -1101,6 +1101,12 @@ function sendSessionEvent(s, message) {
   }
 }
 
+// The screen model allocates cols × rows cells. A size taken at its word (a
+// client measuring a hidden terminal, or a hostile one) would have the shell's
+// holder — or, without holders, this daemon — spin in that allocation for good.
+const MAX_TERMINAL_SIZE = 1000;
+const terminalSize = (n) => (n > MAX_TERMINAL_SIZE ? MAX_TERMINAL_SIZE : n);
+
 function resizeSession(s, cols, rows) {
   if (!(cols > 0 && rows > 0)) return;
   try { s.pty.resize(cols, rows); } catch {}
@@ -1866,7 +1872,7 @@ function dispatchBrowserControl(principal, msg) {
       sendCtl({ type: "capabilities", id: msg.id, version: pkg.version, features: PROTOCOL_FEATURES });
       break;
     case "open": {
-      void openSession(principal, msg.sid, msg.cols, msg.rows).then((session) => {
+      void openSession(principal, msg.sid, terminalSize(msg.cols), terminalSize(msg.rows)).then((session) => {
         replaySession(session.storageId, session, msg, principal);
         sendStats();
       }).catch((error) => {
@@ -1880,7 +1886,7 @@ function dispatchBrowserControl(principal, msg) {
     case "resize": {
       if (!(msg.cols > 0 && msg.rows > 0)) break;
       const found = findSession(principal, msg.sid, false, "resize");
-      if (found) resizeSession(found.session, msg.cols, msg.rows);
+      if (found) resizeSession(found.session, terminalSize(msg.cols), terminalSize(msg.rows));
       break;
     }
     case "client-gone": break;
