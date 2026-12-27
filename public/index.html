@@ -1023,8 +1023,15 @@
       historyRequests.clear();
     }
     function stripHistoryAnsi(input) {
-      return input
-        .replace(/\x1b\](?:[^\x07\x1b]|\x1b(?!\\))*(?:\x07|\x1b\\)/g, "")
+      // OSC strings by hand: a regex rescans to the end for each unterminated one.
+      const terminator = /\x07|\x1b\\/g;
+      let text = "", at = 0;
+      for (let start; (start = input.indexOf("\x1b]", at)) >= 0; at = terminator.lastIndex) {
+        terminator.lastIndex = start + 2;
+        if (!terminator.exec(input)) break;
+        text += input.slice(at, start);
+      }
+      return (text + input.slice(at))
         .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
         .replace(/\x1b[@-_]/g, "")
         .replace(/\r(?!\n)/g, "\n");

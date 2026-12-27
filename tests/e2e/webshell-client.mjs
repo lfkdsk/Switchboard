@@ -131,3 +131,20 @@ test("output queued before a reset does not survive into the snapshot", () => wi
   await until(async () => (await screen(page)).includes("SNAPSHOT"), "snapshot"); await delay(200);
   assert.equal(await screen(page), "SNAPSHOT");
 }));
+
+test("history with unterminated OSC sequences does not freeze the page", () => withHost({
+  onMessage: (m, reply) => {
+    const data = Buffer.from("\x1b]".repeat(100 * 1024)), size = data.length;
+    if (m.type === "sess-list") { reply({ type: "sess-list", id: m.id, sessions: [{ sid: "A", from: 0, off: size }] }); return true; }
+    if (m.type !== "sess-read") return false;
+    const part = data.subarray(m.from, m.from + m.len);
+    reply({ type: "sess-chunk", id: m.id, sid: "A", off: m.from, next: m.from + part.length, data: part.toString("base64") }); return true;
+  },
+}, async (host, open) => {
+  host.sessions.set("A", { startedAt: 1, offset: 0 });
+  const page = await open(); await connected(page);
+  const started = Date.now();
+  await page.click("#btnHistory");
+  await page.waitForFunction(() => /lines/.test(document.querySelector("#historyStatus").textContent), null, { timeout: 5000 });
+  assert.ok(Date.now() - started < 3000);
+}));
