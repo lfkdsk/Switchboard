@@ -99,3 +99,24 @@ test("exec, shell and cp notice a link that died without closing", async (t) => 
   assert.match(results[0].stderr, /stopped responding/);
   assert.deepEqual(leftovers(f.base), []);
 });
+
+test("shell reports a lost link instead of exiting 0 silently", async (t) => {
+  const f = await cliRelay(t);
+  const child = f.client(["shell", "test"]);
+  await until(() => f.log().includes("shell started"), "shell");
+  for (const ws of f.clients.keys()) ws.terminate();
+  const r = await child.done;
+  assert.equal(r.code, 255);
+  assert.match(r.stdout + r.stderr, /connection .*closed|lost/i);
+});
+
+test("shell fails when the remote shell could not be opened", async (t) => {
+  const f = await cliRelay(t);
+  f.state.toDaemon = (m) => {
+    if (m?.type !== "open") return true;
+    for (const ws of f.clients.keys()) ws.send(JSON.stringify({ type: "exit", sid: m.sid, code: null }));
+    return false;
+  };
+  const r = await f.client(["shell", "test"]).done;
+  assert.equal(r.code, 255);
+});

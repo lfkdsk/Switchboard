@@ -1076,7 +1076,11 @@ async function cmdShell(ctx, opts) {
         startSession();
         break;
       case "exit":
-        if (m.sid === sid) leave(`[remote shell exited ${m.code}]`, m.code || 0);
+        // No code means the target never got the shell running, or lost it.
+        if (m.sid === sid) {
+          if (m.code == null) leave("[remote shell failed to start or was lost]", 255);
+          else leave(`[remote shell exited ${m.code}]`, m.code);
+        }
         break;
       case "_relay":
         if (m.event === "daemon-offline") leave(`[${name} went offline]`, 255);
@@ -1087,7 +1091,8 @@ async function cmdShell(ctx, opts) {
     }
   });
 
-  ws.on("close", () => { restore(); process.exit(process.exitCode || 0); });
+  // Only an unexpected close gets here: leave() hangs up first, which mutes this.
+  ws.on("close", () => leave(`[connection to ${name} closed]`, 255));
   watchLink(ctx, ws, (reason) => leave(`[connection to ${name} lost: ${reason}]`, 255));
   process.on("exit", restore);
 }

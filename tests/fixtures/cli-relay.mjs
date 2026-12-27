@@ -119,12 +119,14 @@ export async function cliRelay(t, { env: extraEnv = {} } = {}) {
     await Promise.all(all.map((child) => child.exited));
     clearTimeout(hard);
     // Shell holders outlive the daemon by design; do not leave them behind.
-    const { stopPtyHolders } = require("./lib/pty-holder.js");
-    await stopPtyHolders({ rootDir: path.join(home, ".switchboard/sessions"), scope: "test-node", timeout: 1500 }).catch(() => {});
+    // One removes its socket last, after its final records are on disk.
+    const { listPtyHolderSockets, stopPtyHolders } = require("./lib/pty-holder.js");
+    const rootDir = path.join(home, ".switchboard/sessions");
+    await stopPtyHolders({ rootDir, scope: "test-node", timeout: 1500 }).catch(() => {});
+    await until(() => !listPtyHolderSockets(rootDir).length, "shell holders to finish").catch(() => {});
     server.closeAllConnections();
     await new Promise((r) => server.close(r));
-    // A shell holder may still be writing its last records on the way out.
-    fs.rmSync(base, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 });
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
   await until(() => state.connections, `daemon to connect\n${log}`);
 
